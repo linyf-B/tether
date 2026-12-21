@@ -11,7 +11,7 @@
 | **群 Webhook** | **只通知**：当日会话简报 / 增量 | 向导粘贴 URL；或 `digest:*` |
 | **企微自建应用** | 应用消息收发（可选） | 向导填 corp；回调需 HTTPS |
 | **安卓 Tether App** | 手机里看会话、发消息、审批 | 向导「配对链接」扫码，或把复制的链接粘贴到 App 中配对，也可以在浏览器里打开 |
-| **智能机器人**（可选） | 企微里文字对话 / 切会话 | `tools/cursor-wxbridge` |
+| **智能机器人**（可选） | 企微里文字对话 / 切会话 | `wxbridge/` |
 
 ## 一句话
 
@@ -28,4 +28,4 @@
 npm run install-hook   # 装 Claude PermissionRequest + Cursor beforeShell/MCP
 ```
 
-说明见 `hooks/APPROVALS.md`。手机在「审批」页点允许/拒绝。
+说明见 `daemon/hooks/APPROVALS.md`。手机在「审批」页点允许/拒绝。

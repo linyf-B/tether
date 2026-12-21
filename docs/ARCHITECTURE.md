@@ -20,15 +20,15 @@
                                                                     智能机器人 WSS
 ```
 
-## 仓库组件（`tools/`）
+## 仓库组件
 
 | 路径 | 角色 |
 |------|------|
-| `tools/tether/` | **核心**：Daemon、Web UI、插件、安卓工程、hooks、隧道/简报脚本 |
-| `tools/tether/cursor-extension/` | Cursor 插件（安装向导、启停 Daemon/隧道/digest） |
-| `tools/tether/android/` | 安卓 App（WebView 加载配对 URL） |
-| `tools/cursor-wxbridge/` | **可选**：企微智能机器人 ↔ Cursor Agent |
-| `tools/local-agent-phone-mvp/` | 历史原型，非现行路径 |
+| `daemon/` | **核心**：本机服务、Web 控制台、hooks、远程入口和简报脚本 |
+| `extension/` | Cursor 插件（安装向导、启停本机服务、远程入口和简报） |
+| `android/` | 安卓 App（WebView 加载配对 URL） |
+| `wxbridge/` | **可选**：企微智能机器人 ↔ Cursor Agent |
+| `docs/` | 架构、通道、远程访问和企业微信说明 |
 
 ## 运行时数据（仅本机，勿提交）
 
@@ -39,7 +39,7 @@
 | `~/.tether/tunnel.json` | 当前公网基址（进程存活时才可信） |
 | `~/.tether/tunnel-named.json` | 命名隧道 token + 固定域名 |
 | `~/.tether/daemon.pid` 等 | 进程 PID |
-| `tools/cursor-wxbridge/credentials.json` | 机器人 botId/secret（已 gitignore） |
+| `wxbridge/credentials.json` | 机器人 botId/secret（已 gitignore） |
 
 配对 URL 形态：`{base}/?token={TETHER_TOKEN}` 或 `tether://pair?u=…&t=…`。  
 `base` 优先级：**存活的公网隧道 → 局域网 IP → 127.0.0.1**（由本机探测，不写死仓库）。

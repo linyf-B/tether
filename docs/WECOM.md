@@ -34,10 +34,10 @@ npm run digest:watch    # 定时增量（无变化不刷群）
 
 ## 3. Cursor 插件
 
-见 `cursor-extension/README.md`：监视、测试推送。默认走企微配置，与 webhook / 自建应用共用 `wecom.json`。
+见 `extension/README.md`：监视、测试推送。默认走企微配置，与 webhook / 自建应用共用 `wecom.json`。
 
 ## 不要混
 
 - 简报 → 只用 webhook（`digest:*`）
 - 手机完整控制台 → 安卓 App，或浏览器打开配对链接
-- 企微文字机器人对话 → `cursor-wxbridge`（独立）
+- 企微文字机器人对话 → `wxbridge/`（独立）

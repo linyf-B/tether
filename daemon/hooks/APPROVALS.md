@@ -1,7 +1,7 @@
 # Claude + Cursor → Tether 审批
 
 ```bash
-cd tools/tether
+cd daemon
 # 与当前 server token/port 一致
 # Token 与 Daemon 一致（见 ~/.tether/hook-env.json），勿把真实 token 写进文档
 set TETHER_TOKEN=YOUR_TOKEN

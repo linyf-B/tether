@@ -33,11 +33,13 @@
 ### 1. 打 vsix（维护者）
 
 ```bash
-cd tools/tether
+cd daemon
 npm install
-# 可选：先编 APK → android/build-apk.cmd
-npm run package:vsix
-# 生成 cursor-extension/tether-wechat-*.vsix
+# 可选：先编 APK
+cd ../android
+gradlew.bat assembleDebug
+cd ..
+node daemon/scripts/package-vsix.mjs
 ```
 
 ### 2. 安装 Cursor 插件（最终用户）
@@ -49,8 +51,8 @@ npm run package:vsix
 **开发联接（贡献者）**
 
 ```powershell
-$src = Resolve-Path ".\cursor-extension"
-$dst = "$env:USERPROFILE\.cursor\extensions\tongtech.tether-wechat-0.5.0"
+$src = Resolve-Path ".\extension"
+$dst = "$env:USERPROFILE\.cursor\extensions\linyf.tether-0.7.2"
 cmd /c mklink /J "$dst" "$src"
 ```
 
@@ -86,11 +88,12 @@ cmd /c mklink /J "$dst" "$src"
 |------|------|
 | 群 Webhook | 向导粘贴 URL，或 `Tether: 配置 Webhook` |
 | 企微自建应用 | 编辑 `~/.tether/wecom.json`（corpId/secret/…），回调用隧道 HTTPS |
-| 智能机器人 | 见 `tools/cursor-wxbridge`（后续可并入向导） |
+| 智能机器人 | 见 `wxbridge/` |
 
 ## 命令行等价
 
 ```bash
+cd daemon
 node scripts/daemon-ctl.mjs start
 npm run install-hook
 node scripts/daemon-ctl.mjs pair-url
