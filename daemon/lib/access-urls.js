@@ -101,7 +101,7 @@ export function resolveAccessBases({ port, publicBase, reqHost, reqProto } = {})
   const outs = [];
   const pub = (publicBase && String(publicBase).replace(/\/$/, '')) || readTunnelPublicUrl();
   if (pub) {
-    outs.push({ kind: 'public', base: pub, label: pub.includes('trycloudflare') ? 'Cloudflare 临时' : '公网隧道' });
+    outs.push({ kind: 'public', base: pub, label: '公网' });
   }
   const ts = getTailscaleStatusBrief();
   if (ts.ip) {

@@ -805,14 +805,14 @@ async function configureNamedTunnel() {
   const publicUrl = await vscode.window.showInputBox({
     title: '命名隧道固定域名',
     value: cur.publicUrl || '',
-    prompt: 'Cloudflare Zero Trust 公共主机名，如 https://tether.example.com',
+    prompt: '固定公网域名，如 https://tether.example.com',
     placeHolder: 'https://…',
     ignoreFocusOut: true,
   });
   if (publicUrl == null || !String(publicUrl).trim()) return null;
   const token = await vscode.window.showInputBox({
-    title: 'Cloudflare Tunnel Token',
-    prompt: 'Zero Trust → Tunnel → 安装 connector 时的 token（eyJ…）',
+    title: '固定域名令牌',
+    prompt: '配置固定域名时使用的令牌',
     password: true,
     ignoreFocusOut: true,
   });
@@ -877,7 +877,7 @@ async function startTunnel(opts = {}) {
     const pick = await vscode.window.showQuickPick(
       [
         { label: '配置命名隧道（推荐，固定域名）', id: 'named' },
-        { label: '使用临时 Quick Tunnel', id: 'quick' },
+        { label: '使用临时远程入口', id: 'quick' },
       ],
       { title: '外网隧道类型', ignoreFocusOut: true },
     );
@@ -888,7 +888,7 @@ async function startTunnel(opts = {}) {
     }
   }
   return vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: '开启 Cloudflare 隧道（可能需数十秒）…' },
+    { location: vscode.ProgressLocation.Notification, title: '开启远程入口（可能需数十秒）…' },
     async () => {
       const r = await daemonCtl('tunnel-start');
       if (!r.ok) throw new Error(r.error || 'tunnel failed');
@@ -1018,7 +1018,7 @@ async function setupWizard() {
   const steps = await vscode.window.showQuickPick(
     [
       { label: '完整安装（推荐）', description: 'Daemon + Hooks + Webhook + 配对', id: 'full' },
-      { label: '完整安装 + 外网隧道', description: '同上并开 Cloudflare（安卓出门用）', id: 'full-tunnel' },
+      { label: '完整安装 + 外网隧道', description: '同上并开启远程入口（出门用）', id: 'full-tunnel' },
       { label: '仅启动 Daemon', id: 'daemon' },
       { label: '仅安装审批 Hooks', id: 'hooks' },
       { label: '仅配置 Webhook', id: 'webhook' },

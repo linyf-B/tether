@@ -30,7 +30,7 @@ npm run digest:watch    # 定时增量（无变化不刷群）
 }
 ```
 
-回调：`https://公网域名/api/wecom/callback`（可与安卓共用 `npm run tunnel:cf` 的域名；长期用命名隧道）。
+回调：`https://公网域名/api/wecom/callback`（可与手机配对共用同一公网地址；长期使用可配置固定域名）。
 
 ## 3. Cursor 插件
 
@@ -39,5 +39,5 @@ npm run digest:watch    # 定时增量（无变化不刷群）
 ## 不要混
 
 - 简报 → 只用 webhook（`digest:*`）
-- 手机完整控制台 → 安卓 App（+ cloudflared）
+- 手机完整控制台 → 安卓 App，或浏览器打开配对链接
 - 企微文字机器人对话 → `cursor-wxbridge`（独立）

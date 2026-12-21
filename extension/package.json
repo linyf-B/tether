@@ -71,12 +71,12 @@
         "tetherWechat.autoStartTunnel": {
           "type": "boolean",
           "default": true,
-          "description": "Cursor 启动后自动开启 Cloudflare 隧道，方便手机 App 立刻配对（有命名隧道用固定域名，否则 Quick Tunnel）"
+          "description": "Cursor 启动后自动开启远程入口，方便手机立刻配对（有固定域名时优先使用）"
         },
         "tetherWechat.autoShowPairPanel": {
           "type": "boolean",
           "default": false,
-          "description": "为 true 时 Daemon/隧道就绪后自动弹出配对二维码；默认 false，点左下角「Tether · App就绪」手动打开"
+          "description": "为 true 时服务就绪后自动弹出配对二维码；默认 false，点左下角「Tether · App就绪」手动打开"
         },
         "tetherWechat.tetherRoot": {
           "type": "string",

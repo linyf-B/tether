@@ -11,7 +11,7 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 </p>
 
 <p align="center">
-  <img src="docs/images/cursor-pair.png" alt="在 Cursor 里扫码配对" width="720" />
+  <img src="docs/images/cursor-pair.png" alt="在 Cursor 里搜索 Tether、复制配对链接" width="720" />
 </p>
 
 截图中的路径、主机名、配对二维码和 Token 已替换为示例内容。
@@ -23,7 +23,7 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 - 一轮跑完后，可以直接在手机上发下一条指令。
 - 出门、开会、离开工位时，也能看到 Cursor / Claude 当前在做什么。
 
-适合经常开着 Agent 写代码、又不想被拴在工位上的人。安卓手机可以装 App；没有 App 时，用手机浏览器打开配对链接也能用。
+适合经常开着 Agent 写代码、又不想被拴在工位上的人。安卓手机可以装 App；也可以点 **复制配对链接**，直接用手机浏览器远程操作。
 
 ## 功能
 
@@ -31,56 +31,47 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 - **审批卡片**：远程处理 Cursor / Claude 的审批请求
 - **会话列表**：查看 Cursor、Claude 当前会话，按仓库筛选
 - **继续发消息**：Agent 跑完或运行中，都可以从手机补下一句
-- **手机配对**：安卓 App 扫码，或用手机浏览器打开配对链接
+- **手机配对**：安卓 App 扫码，或复制配对链接后用手机浏览器打开
 - **断线自动重连**：网络波动后自动恢复连接
-- **公网访问**：同网走局域网；跨网默认走 Cloudflare Quick Tunnel，也可自备命名隧道
+- **远程访问**：同网走局域网；出门时插件会自动准备远程入口，手机打开配对链接即可操作
 
 如果 Cursor 里安装了 Claude Code，Claude 的会话也可以在同一个手机界面里查看、审批和继续聊。
 
 ## 安装
 
-安装包在 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest)：
-
-- `tether-0.7.2.vsix`：Cursor 插件，内置本机 Daemon、便携 Node 和安卓安装包
-- `tether-debug.apk`：安卓 App
+最方便的方式是在 Cursor 插件里直接搜索安装。
 
 ### 1. 安装 Cursor 插件
 
-1. 打开 [最新 Release](https://github.com/linyf-B/tether/releases/latest)，下载 `tether-*.vsix`。
-2. 打开 Cursor，进入扩展视图。
-3. 点击右上角 `…`，选择 **Install from VSIX...**，选中刚下载的文件。
+1. 打开 Cursor，进入左侧 **扩展** 视图。
+2. 搜索 `Tether`。
+3. 选择发布者为 **linyf** 的插件，点击 **安装**。简介是「在 Cursor 里边写代码，手机实时看对话、审批、发消息」。
 4. 按提示重新加载窗口。
-
-也可以在命令行安装：
-
-```bash
-cursor --install-extension tether-0.7.2.vsix
-```
 
 装好后，左侧会出现 **Tether**。打开 Cursor 后，插件会自动启动本机服务。
 
+也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.2.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
+
 ### 2. 安装安卓 App
 
-1. 在同一 Release 下载 `tether-debug.apk`，或在 Cursor 配对页点击 **下载安卓 App**。
+1. 在 [最新 Release](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-debug.apk`，或在 Cursor 配对页点击 **下载安卓 App**。
 2. 把 APK 传到手机。若系统提示，允许安装未知来源应用。
 3. 安装并打开 Tether。
 
-没有安卓 App 时，用手机浏览器打开配对链接也可以。
-
-### 3. 扫码配对
+### 3. 配对后远程操作
 
 1. 确认电脑已开机，并且 Cursor 处于打开状态。
-2. 点击 Cursor 左下角状态栏 **Tether · App就绪**，打开配对二维码。
-3. 用手机 App 扫码，或把配对链接粘贴到手机浏览器。
+2. 点击 Cursor 左下角状态栏 **Tether · App就绪**，打开配对页。
+3. 用手机 App 扫码；或者点 **复制配对链接**，把链接粘贴到手机浏览器里打开。
 
-配对成功后，就可以在手机上看会话、处理审批、继续发消息。  
+复制链接后，手机浏览器也能远程看会话、处理审批、继续发消息。  
 配对链接等同于本机口令，不要发到公开场合。
 
-同 WiFi 时可直接走局域网。人在外面时，插件默认开启 Cloudflare Quick Tunnel，一般不用自己配 Cloudflare 账号。
+同 WiFi 时可直接走局域网。人在外面时，打开配对链接即可远程操作。
 
 ## 从源码运行
 
-只想使用的话，按上面的 Release 安装即可。从源码开发时：
+只想使用的话，按上面的插件搜索安装即可。从源码开发时：
 
 ```bash
 cd daemon
@@ -121,7 +112,7 @@ node daemon/scripts/package-vsix.mjs
 
 - [架构](docs/ARCHITECTURE.md)
 - [通道说明](docs/CHANNELS.md)
-- [Cloudflare 隧道](docs/CLOUDFLARED.md)
+- [公网访问](docs/PUBLIC.md)
 - [企业微信](docs/WECOM.md)
 - [开源安装说明](docs/OPENSOURCE.md)
 
