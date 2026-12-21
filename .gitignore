@@ -64,6 +64,8 @@ wechat-bridge.json
 design/
 docs/TASK-PAGE.md
 docs/TASK-PAGE-*.md
+docs/images/_*
+docs/images/_grid/
 cursor-wxbridge/
 wxbridge/.git/
 wxbridge/.media_cache/

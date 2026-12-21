@@ -3,7 +3,7 @@
  *
  *   node scripts/package-vsix.mjs
  *
- * 产出：cursor-extension/tether-wechat-*.vsix
+ * 产出：extension/tether-*.vsix
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -17,7 +17,8 @@ import { createRequire } from 'node:module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
-const EXT = path.join(ROOT, 'cursor-extension');
+const REPO = path.join(ROOT, '..');
+const EXT = path.join(REPO, 'extension');
 const BUNDLED = path.join(EXT, 'bundled-tether');
 const NODE_VER = process.env.TETHER_PORTABLE_NODE_VER || '20.19.6';
 
@@ -107,8 +108,8 @@ async function stageRuntime() {
 
   // APK
   const apkSrcCandidates = [
-    path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'tether-debug.apk'),
-    path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+    path.join(REPO, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'tether-debug.apk'),
+    path.join(REPO, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
   ];
   const apkSrc = apkSrcCandidates.find((p) => fs.existsSync(p));
   const apkDestDir = path.join(BUNDLED, 'public', 'download');
@@ -128,9 +129,9 @@ async function stageRuntime() {
   // 直接复制已编译好的 node_modules（避免打包机再编 active-win/sharp 原生模块）
   const rootNm = path.join(ROOT, 'node_modules');
   if (!fs.existsSync(rootNm)) {
-    throw new Error('请先在 tools/tether 执行 npm install，再 package:vsix');
+    throw new Error('请先在 daemon 目录执行 npm install，再 package:vsix');
   }
-  console.log('→ copy node_modules from tools/tether');
+  console.log('→ copy node_modules from daemon');
   await copyDir(rootNm, path.join(BUNDLED, 'node_modules'));
 
   // 便携 Node（Windows x64）

@@ -11,12 +11,15 @@
 - **断线自动重连**：网络波动后自动恢复连接
 - **公网隧道**：默认同网用局域网，跨网走 Cloudflare Quick Tunnel；也可配置命名隧道
 
-## 使用步骤
+## 安装
 
-1. 在 Cursor 安装本插件后，会自动启动本机 Daemon 并开启公网隧道（默认开启，无需手动配置）
-2. 点击左下角状态栏 **Tether · App就绪**，打开配对二维码
-3. 在侧栏或配对页点击 **下载安卓 App**，将 APK 安装到手机
-4. 手机扫码即可使用；也可用浏览器打开配对链接
+从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-*.vsix` 和 `tether-debug.apk`。
+
+1. Cursor 扩展视图 → `…` → **Install from VSIX...** → 选择 vsix → 重新加载
+2. 手机安装 APK；也可在配对页点击 **下载安卓 App**
+3. 点击左下角 **Tether · App就绪**，用手机扫码。没有 App 时，用浏览器打开配对链接
+
+电脑需要保持开机，并且 Cursor 处于打开状态。配对链接等同于本机口令，不要发到公开场合。
 
 ## 设置
 
