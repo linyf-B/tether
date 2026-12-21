@@ -1,0 +1,12 @@
+{
+  "channel": "app",
+  "corpId": "企业ID",
+  "corpSecret": "应用Secret",
+  "agentId": 1000002,
+  "touser": "UserId",
+  "token": "回调Token",
+  "encodingAESKey": "回调EncodingAESKey",
+  "enabled": true,
+  "intervalSec": 45,
+  "webhookUrl": ""
+}

@@ -1,0 +1,23 @@
+node_modules/
+bin/
+.cache/
+cursor-extension/bundled-tether/
+*.log
+.data/
+data/dispatched.json
+
+# 本机/调试产物（含机器名、内网 IP、路径，开源勿带）
+.acc/
+dump*.html
+live-sessions.png
+v2-list.png
+*.vsix
+.accept/
+public/_m.html
+
+# 运行时若误放进目录
+wecom.json
+credentials.json
+tunnel.json
+tunnel-named.json
+hook-env.json

@@ -1,0 +1,7 @@
+.vscode/**
+.vsix/**
+**/*.map
+**/*.vsix
+.gitignore
+# 开发说明不必进包；运行时 bundled-tether 必须打进 vsix
+README.md

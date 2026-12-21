@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tether</string>
+    <string name="pair_title">连接桌面</string>
+    <string name="pair_hint">扫描 Windows 上 Tether「连接」页的二维码</string>
+    <string name="scan_qr">扫描二维码</string>
+    <string name="open_console">进入控制台</string>
+    <string name="repair">重新配对</string>
+    <string name="manual_hint">或粘贴配对链接</string>
+    <string name="paste_hint">https://…/?token=…</string>
+    <string name="save_link">保存链接</string>
+    <string name="need_camera">需要相机权限以扫码</string>
+    <string name="need_mic">需要麦克风权限才能语音输入</string>
+    <string name="need_mic_settings">请到系统设置里开启麦克风权限</string>
+    <string name="press_back_again">再按一次退出</string>
+    <string name="bad_qr">无法识别，请扫描 Tether 桌面二维码</string>
+</resources>

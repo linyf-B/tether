@@ -1,0 +1,15 @@
+{
+  "name": "local-agent-phone-mvp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test:parse": "node --input-type=module -e \"import { listProjects } from './lib/sessions.js'; console.log(JSON.stringify(await listProjects(),null,2))\""
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "localtunnel": "^2.0.2"
+  }
+}

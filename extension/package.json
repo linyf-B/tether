@@ -1,0 +1,224 @@
+{
+  "name": "tether",
+  "displayName": "Tether",
+  "description": "Tether：在 Cursor 里边写代码，手机实时看对话、审批、发消息（内置 Daemon、自动公网入口与安卓 App）",
+  "version": "0.7.2",
+  "license": "MIT",
+  "keywords": [
+    "tether",
+    "cursor",
+    "claude",
+    "agent",
+    "remote",
+    "mobile",
+    "android",
+    "approval",
+    "streaming"
+  ],
+  "publisher": "linyf",
+  "author": {
+    "name": "linyf"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:tetherWechat.sessions"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "package": "npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Tether",
+      "properties": {
+        "tetherWechat.channel": {
+          "type": "string",
+          "enum": [
+            "wecom",
+            "wechat"
+          ],
+          "default": "wecom",
+          "description": "推送通道：wecom=企业微信；wechat=个人微信UIA（会抢焦点，不推荐）"
+        },
+        "tetherWechat.reporter": {
+          "type": "string",
+          "default": "文件传输助手",
+          "description": "仅 channel=wechat 时：个人微信报告人"
+        },
+        "tetherWechat.intervalSec": {
+          "type": "number",
+          "default": 45,
+          "minimum": 15,
+          "description": "监视轮询间隔（秒）"
+        },
+        "tetherWechat.autoStartWatch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Cursor 启动后自动开始监视推送"
+        },
+        "tetherWechat.autoStartDaemon": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cursor 启动后自动拉起本机 Tether Daemon（8787）"
+        },
+        "tetherWechat.autoStartTunnel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cursor 启动后自动开启 Cloudflare 隧道，方便手机 App 立刻配对（有命名隧道用固定域名，否则 Quick Tunnel）"
+        },
+        "tetherWechat.autoShowPairPanel": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时 Daemon/隧道就绪后自动弹出配对二维码；默认 false，点左下角「Tether · App就绪」手动打开"
+        },
+        "tetherWechat.tetherRoot": {
+          "type": "string",
+          "default": "",
+          "description": "tools/tether 绝对路径；空则自动探测（扩展上级目录）"
+        },
+        "tetherWechat.injectPort": {
+          "type": "number",
+          "default": 47824,
+          "description": "本地 HTTP：手机/Daemon 经 SendKeys 写入 Cursor composer（仅 127.0.0.1）"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tetherWechat",
+          "title": "Tether",
+          "icon": "media/tether.svg"
+        }
+      ]
+    },
+    "views": {
+      "tetherWechat": [
+        {
+          "id": "tetherWechat.sessions",
+          "name": "安装与会话"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "tetherWechat.setupWizard",
+        "title": "Tether: 安装向导"
+      },
+      {
+        "command": "tetherWechat.startDaemon",
+        "title": "Tether: 启动 Daemon"
+      },
+      {
+        "command": "tetherWechat.stopDaemon",
+        "title": "Tether: 停止 Daemon"
+      },
+      {
+        "command": "tetherWechat.installHooks",
+        "title": "Tether: 安装审批 Hooks"
+      },
+      {
+        "command": "tetherWechat.configureWebhook",
+        "title": "Tether: 配置 Webhook"
+      },
+      {
+        "command": "tetherWechat.configureWecomApp",
+        "title": "Tether: 配置企微自建应用"
+      },
+      {
+        "command": "tetherWechat.configureBot",
+        "title": "Tether: 配置智能机器人"
+      },
+      {
+        "command": "tetherWechat.startBot",
+        "title": "Tether: 启动智能机器人"
+      },
+      {
+        "command": "tetherWechat.stopBot",
+        "title": "Tether: 停止智能机器人"
+      },
+      {
+        "command": "tetherWechat.startTunnel",
+        "title": "Tether: 开启外网隧道"
+      },
+      {
+        "command": "tetherWechat.stopTunnel",
+        "title": "Tether: 停止外网隧道"
+      },
+      {
+        "command": "tetherWechat.configureNamedTunnel",
+        "title": "Tether: 配置命名隧道"
+      },
+      {
+        "command": "tetherWechat.digestPushFull",
+        "title": "Tether: 推送全日会话简报"
+      },
+      {
+        "command": "tetherWechat.digestPushInc",
+        "title": "Tether: 推送增量简报"
+      },
+      {
+        "command": "tetherWechat.digestWatchStart",
+        "title": "Tether: 开始定时简报"
+      },
+      {
+        "command": "tetherWechat.digestWatchStop",
+        "title": "Tether: 停止定时简报"
+      },
+      {
+        "command": "tetherWechat.showPairLink",
+        "title": "Tether: 显示安卓配对二维码"
+      },
+      {
+        "command": "tetherWechat.downloadAndroidApp",
+        "title": "Tether: 下载安卓 App"
+      },
+      {
+        "command": "tetherWechat.testPush",
+        "title": "Tether: 测试推送"
+      },
+      {
+        "command": "tetherWechat.startWatch",
+        "title": "Tether: 开始监视并推送"
+      },
+      {
+        "command": "tetherWechat.stopWatch",
+        "title": "Tether: 停止监视"
+      },
+      {
+        "command": "tetherWechat.refreshSessions",
+        "title": "Tether: 刷新会话列表",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tetherWechat.openWecomDoc",
+        "title": "Tether: 打开安装说明"
+      },
+      {
+        "command": "tetherWechat.setReporter",
+        "title": "Tether: 设置个人微信报告人（不推荐）"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tetherWechat.refreshSessions",
+          "when": "view == tetherWechat.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "tetherWechat.setupWizard",
+          "when": "view == tetherWechat.sessions",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

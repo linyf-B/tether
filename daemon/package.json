@@ -1,0 +1,44 @@
+{
+  "name": "tether",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "daemon:start": "node scripts/daemon-ctl.mjs start",
+    "daemon:stop": "node scripts/daemon-ctl.mjs stop",
+    "daemon:status": "node scripts/daemon-ctl.mjs status",
+    "daemon:pair": "node scripts/daemon-ctl.mjs pair-url",
+    "daemon:tunnel": "node scripts/daemon-ctl.mjs tunnel-start",
+    "daemon:tunnel-stop": "node scripts/daemon-ctl.mjs tunnel-stop",
+    "bot:status": "node scripts/wxbridge-ctl.mjs status",
+    "bot:start": "node scripts/wxbridge-ctl.mjs start",
+    "bot:stop": "node scripts/wxbridge-ctl.mjs stop",
+    "digest:ctl-status": "node scripts/digest-ctl.mjs status",
+    "digest:watch-start": "node scripts/digest-ctl.mjs watch-start",
+    "digest:watch-stop": "node scripts/digest-ctl.mjs watch-stop",
+    "package:vsix": "node scripts/package-vsix.mjs",
+    "tunnel": "node start-tunnel.mjs",
+    "install-hook": "node hooks/install-hook.js",
+    "wechat:test": "node scripts/wechat-watch.mjs --test",
+    "wechat:once": "node scripts/wechat-watch.mjs --once",
+    "wechat:watch": "node scripts/wechat-watch.mjs",
+    "wecom:test": "node scripts/wecom-watch.mjs --test",
+    "wecom:once": "node scripts/wecom-watch.mjs --once",
+    "wecom:watch": "node scripts/wecom-watch.mjs",
+    "tunnel:cf": "node scripts/cloudflared-tunnel.mjs",
+    "digest:today": "node scripts/digest-today.mjs",
+    "digest:push": "node scripts/digest-today.mjs --push --full",
+    "digest:watch": "node scripts/digest-today.mjs --watch",
+    "dispatch": "node scripts/dispatch.mjs"
+  },
+  "dependencies": {
+    "active-win": "^8.2.1",
+    "qrcode": "^1.5.4",
+    "screenshot-desktop": "^1.15.8",
+    "sharp": "^0.34.5",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "localtunnel": "^2.0.2"
+  }
+}

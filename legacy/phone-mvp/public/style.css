@@ -1,0 +1,198 @@
+:root {
+  --bg: #1a1a1a;
+  --panel: #222;
+  --border: #333;
+  --text: #eee;
+  --muted: #9a9a9a;
+  --accent: #c96442;
+  --user: #2a2a2a;
+  --assistant: transparent;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+#app {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  position: relative;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.top-title { flex: 1; min-width: 0; }
+.top-title #sessionTitle {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.muted { color: var(--muted); font-size: 12px; }
+button.icon-btn, #btnMenu, #btnRefresh, .send {
+  border: 0;
+  background: #333;
+  color: var(--text);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+.send {
+  background: var(--accent);
+  font-weight: 700;
+}
+button:disabled { opacity: 0.4; }
+
+.drawer {
+  position: fixed;
+  z-index: 20;
+  inset: 0 auto 0 0;
+  width: min(86vw, 340px);
+  background: #141414;
+  border-right: 1px solid var(--border);
+  transform: translateX(-105%);
+  transition: transform .2s ease;
+  display: flex;
+  flex-direction: column;
+}
+.drawer.open { transform: translateX(0); }
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 14px 14px 8px;
+}
+.project-list {
+  overflow: auto;
+  padding: 0 8px 24px;
+  flex: 1;
+}
+.project {
+  margin: 12px 0 6px;
+}
+.project-name {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 8px;
+  word-break: break-all;
+}
+.session-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  padding: 10px 10px;
+  border-radius: 10px;
+  margin: 2px 0;
+}
+.session-item.active { background: #2c241f; }
+.session-item .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.session-item .title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dot-live {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3d9a5f;
+  display: inline-block;
+  margin-right: 6px;
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.45);
+  z-index: 15;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s;
+}
+.scrim.open { opacity: 1; pointer-events: auto; }
+
+.chat {
+  overflow: auto;
+  padding: 16px 14px 12px;
+  -webkit-overflow-scrolling: touch;
+}
+.bubble {
+  margin: 0 0 14px;
+  max-width: 100%;
+}
+.bubble.user {
+  background: var(--user);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bubble.assistant {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 2px 2px;
+}
+.bubble .role {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.empty {
+  color: var(--muted);
+  text-align: center;
+  margin-top: 40vh;
+}
+
+.composer {
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  padding: 8px 10px calc(10px + var(--safe-bottom));
+}
+.chips { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.chip {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #2a2a2a;
+  border: 1px solid var(--border);
+}
+.chip-dim { opacity: 0.6; }
+.chip-on { border-color: #3d9a5f; color: #9de0b2; }
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+textarea {
+  flex: 1;
+  resize: none;
+  max-height: 120px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: #111;
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+}
+.status { min-height: 16px; margin-top: 6px; }

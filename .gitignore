@@ -1,0 +1,79 @@
+# 依赖与构建产物
+node_modules/
+**/node_modules/
+.cache/
+**/.cache/
+dist/
+**/dist/
+*.vsix
+*.apk
+*.aab
+*.log
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
+android/.cxx/
+
+# 本机 Daemon 运行时与二进制
+daemon/node_modules/
+daemon/.cache/
+daemon/bin/
+daemon/.acc/
+daemon/.accept/
+daemon/data/
+daemon/tmp-echo-test.txt
+daemon/public/_*.html
+daemon/public/_md-preview.png
+daemon/public/download/
+wxbridge/.git.opensource-hold/
+dump*.html
+**/dump*.html
+
+# 插件打包产物
+extension/bundled-tether/
+extension/*.vsix
+
+# 密钥、隧道、企微配置（只留 *.example）
+credentials.json
+**/credentials.json
+bridge.config.json
+bridge-state.json
+wecom.json
+tunnel.json
+tunnel-named.json
+hook-env.json
+ssh-public.json
+wechat-bridge.json
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+
+# 本机调试、会话快照、内部任务记录
+.brief-*.txt
+.claude/
+design/
+docs/TASK-PAGE.md
+docs/TASK-PAGE-*.md
+cursor-wxbridge/
+wxbridge/.git/
+wxbridge/.media_cache/
+wxbridge/wx.log
+wxbridge/dist/
+
+# 历史原型的依赖
+legacy/**/node_modules/
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store

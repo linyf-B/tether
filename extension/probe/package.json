@@ -1,0 +1,13 @@
+{
+  "name": "tether-probe",
+  "displayName": "Tether Chat Input Probe",
+  "description": "实测探针：focus/new-chat/insert + 命令后自动截屏，验证文本能否进入 Composer 输入框",
+  "version": "0.0.6",
+  "publisher": "tether",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js"
+}

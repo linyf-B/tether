@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Tether" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#D97757</item>
+        <item name="colorPrimaryVariant">#0B0D10</item>
+        <item name="colorOnPrimary">#EDE9E1</item>
+        <item name="android:statusBarColor">#0B0D10</item>
+        <item name="android:navigationBarColor">#0B0D10</item>
+        <item name="android:windowBackground">#0B0D10</item>
+    </style>
+</resources>

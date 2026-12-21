@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1a1a1a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Claude Phone Bridge</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <button id="btnMenu" type="button" aria-label="会话列表">☰</button>
+      <div class="top-title">
+        <div id="sessionTitle">选择会话</div>
+        <div id="sessionMeta" class="muted"></div>
+      </div>
+      <button id="btnRefresh" type="button" aria-label="刷新">↻</button>
+    </header>
+
+    <aside id="drawer" class="drawer">
+      <div class="drawer-head">
+        <strong>会话</strong>
+        <span id="hostLabel" class="muted"></span>
+      </div>
+      <div id="projectList" class="project-list"></div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <main id="chat" class="chat"></main>
+
+    <footer class="composer">
+      <div class="chips">
+        <span id="chipBranch" class="chip">—</span>
+        <span id="chipHost" class="chip">This PC</span>
+        <span id="chipLive" class="chip chip-dim">离线</span>
+      </div>
+      <div class="input-row">
+        <button type="button" class="icon-btn" title="附件（MVP 未接）" disabled>+</button>
+        <textarea id="input" rows="1" placeholder="给 Windows 上的 Claude 发指令…"></textarea>
+        <button id="btnSend" type="button" class="send">↑</button>
+      </div>
+      <div id="status" class="status muted"></div>
+    </footer>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
