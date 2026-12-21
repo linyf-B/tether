@@ -5,17 +5,6 @@
 
 Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批上，或者跑完了没人接着发下一条。Tether 把这件事接到手机上：电脑继续跑 Cursor，手机上看进度、点审批、补下一句。
 
-<p align="center">
-  <img src="docs/images/phone-sessions.png" alt="手机上的会话列表" width="240" />
-  <img src="docs/images/phone-detail.png" alt="手机上的实时对话" width="240" />
-</p>
-
-<p align="center">
-  <img src="docs/images/cursor-pair.png" alt="在 Cursor 里搜索 Tether、复制配对链接" width="720" />
-</p>
-
-截图中的路径、主机名、配对二维码和 Token 已替换为示例内容。
-
 ## 它解决什么问题
 
 - Agent 正在读文件、改代码时，不必一直守在电脑前。
@@ -23,7 +12,7 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 - 一轮跑完后，可以直接在手机上发下一条指令。
 - 出门、开会、离开工位时，也能看到 Cursor / Claude 当前在做什么。
 
-适合经常开着 Agent 写代码、又不想被拴在工位上的人。安卓手机可以装 App；也可以点 **复制配对链接**，直接用手机浏览器远程操作。
+适合经常开着 Agent 写代码、又不想被拴在工位上的人。安卓手机可以装 App，扫码或粘贴配对链接完成配对；也可以把配对链接粘贴到手机浏览器里远程操作。
 
 ## 功能
 
@@ -31,11 +20,18 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 - **审批卡片**：远程处理 Cursor / Claude 的审批请求
 - **会话列表**：查看 Cursor、Claude 当前会话，按仓库筛选
 - **继续发消息**：Agent 跑完或运行中，都可以从手机补下一句
-- **手机配对**：安卓 App 扫码，或复制配对链接后用手机浏览器打开
+- **手机配对**：安卓 App 扫码，或把复制的配对链接粘贴到 App 中配对，也可以在浏览器里打开
 - **断线自动重连**：网络波动后自动恢复连接
 - **远程访问**：同网走局域网；出门时插件会自动准备远程入口，手机打开配对链接即可操作
 
 如果 Cursor 里安装了 Claude Code，Claude 的会话也可以在同一个手机界面里查看、审批和继续聊。
+
+<p align="center">
+  <img src="docs/images/phone-sessions.png" alt="手机上的会话列表" width="240" />
+  <img src="docs/images/phone-detail.png" alt="手机上的实时对话" width="240" />
+</p>
+
+<p align="center">左边是会话列表，右边是实时对话和继续发消息。</p>
 
 ## 安装
 
@@ -52,6 +48,12 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 
 也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.2.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
 
+<p align="center">
+  <img src="docs/images/cursor-pair.png" alt="在 Cursor 扩展里搜索 Tether，并打开配对页" width="720" />
+</p>
+
+<p align="center">左侧扩展里搜索 Tether；装好后可打开配对页，复制链接或下载安卓 App。</p>
+
 ### 2. 安装安卓 App
 
 1. 在 [最新 Release](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-debug.apk`，或在 Cursor 配对页点击 **下载安卓 App**。
@@ -62,12 +64,14 @@ Agent 一跑就是十几分钟。人离开电脑后，任务容易停在审批�
 
 1. 确认电脑已开机，并且 Cursor 处于打开状态。
 2. 点击 Cursor 左下角状态栏 **Tether · App就绪**，打开配对页。
-3. 用手机 App 扫码；或者点 **复制配对链接**，把链接粘贴到手机浏览器里打开。
+3. 用手机 App 扫码；或者点 **复制配对链接**，把链接粘贴到手机 App 中进行配对，或者浏览器里打开。
 
-复制链接后，手机浏览器也能远程看会话、处理审批、继续发消息。  
+配对成功后，就可以在手机上看会话、处理审批、继续发消息。  
 配对链接等同于本机口令，不要发到公开场合。
 
 同 WiFi 时可直接走局域网。人在外面时，打开配对链接即可远程操作。
+
+截图中的路径、主机名、配对二维码和 Token 已替换为示例内容。
 
 ## 从源码运行
 
