@@ -26,12 +26,10 @@ const BIN_DIR = path.join(ROOT, 'bin');
 const CF_EXE = path.join(BIN_DIR, 'cloudflared.exe');
 const PORT = Number(process.env.TETHER_PORT || process.env.PHONE_BRIDGE_PORT || 8787);
 
-// Windows 隐藏启动时无控制台：把日志落到 ~/.tether/tunnel.log，并自写 PID
+// Windows 隐藏启动时无控制台：把日志落到 ~/.tether/tunnel.log
 try {
   const data = tetherDataDir();
   fs.mkdirSync(data, { recursive: true });
-  const pidFile = process.env.TETHER_TUNNEL_PID_FILE || path.join(data, 'tunnel.pid');
-  fs.writeFileSync(pidFile, String(process.pid), 'utf8');
   const logPath = process.env.TETHER_TUNNEL_LOG || path.join(data, 'tunnel.log');
   if (!process.stdout.isTTY) {
     const out = fs.createWriteStream(logPath, { flags: 'a' });
@@ -111,10 +109,12 @@ function getCurrentPublicUrl() {
 }
 
 function startTunnelMonitors(getPublicUrl, onUnhealthy) {
+  const startedAt = Date.now();
   let fails = 0;
   const healthTimer = setInterval(async () => {
     const url = getPublicUrl();
     if (!url) return;
+    if (Date.now() - startedAt < 20000) return;
     try {
       const r = await fetch(`${url}/api/ping`, {
         headers: { Authorization: `Bearer ${TOKEN}` },
@@ -381,7 +381,38 @@ function runNamedTunnel(cfPath) {
   });
 }
 
+function isPidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** 单实例锁：同一时间只允许一个隧道启动器；并发启动时用 pid 文件二次确认。 */
+async function acquireSingleInstance() {
+  const data = tetherDataDir();
+  fs.mkdirSync(data, { recursive: true });
+  const pidFile = process.env.TETHER_TUNNEL_PID_FILE || path.join(data, 'tunnel.pid');
+  let prev = 0;
+  try { prev = Number(fs.readFileSync(pidFile, 'utf8').trim()) || 0; } catch { /* */ }
+  if (prev && prev !== process.pid && isPidAlive(prev)) {
+    console.log(`已有隧道启动器在运行（pid=${prev}），本实例退出`);
+    return false;
+  }
+  try { fs.writeFileSync(pidFile, String(process.pid), 'utf8'); } catch { /* */ }
+  await new Promise((r) => setTimeout(r, 400));
+  try {
+    const cur = Number(fs.readFileSync(pidFile, 'utf8').trim()) || 0;
+    if (cur !== process.pid) {
+      console.log(`另一隧道启动器已接管（pid=${cur}），本实例退出`);
+      return false;
+    }
+  } catch { /* */ }
+  return true;
+}
+
 async function main() {
+  if (!(await acquireSingleInstance())) {
+    process.exit(0);
+  }
   const cf = await ensureCloudflared();
   const server = await ensureServer();
 

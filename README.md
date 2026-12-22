@@ -110,7 +110,7 @@ Tether 的主路径是：**手机 App 或浏览器 ↔ 本机 Daemon ↔ Cursor 
 
 装好后，左侧会出现 **Tether**。打开 Cursor 后，插件会自动启动本机服务。
 
-也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.2.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
+也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.3.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
 
 <p align="center">
   <img src="docs/images/cursor-pair.png" alt="在 Cursor 扩展里搜索 Tether，并打开配对页" width="720" />

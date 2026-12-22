@@ -52,7 +52,7 @@ node daemon/scripts/package-vsix.mjs
 
 ```powershell
 $src = Resolve-Path ".\extension"
-$dst = "$env:USERPROFILE\.cursor\extensions\linyf.tether-0.7.2"
+$dst = "$env:USERPROFILE\.cursor\extensions\linyf.tether-0.7.3"
 cmd /c mklink /J "$dst" "$src"
 ```
 
