@@ -3,6 +3,88 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gitRun, isGitRepo } from './git-run.js';
 import { resolveSessionCwd } from './session-cwd.js';
+import { findSessionFile } from './sessions.js';
+import { extractCursorUuid, findTranscriptPaths, resolveCursorStorage } from './cursor-store.js';
+
+const MUTATING_TOOL_RE = /^(write|strreplace|editnotebook|delete|applypatch|notebookedit|edit|multiedit)$/i;
+
+function toolPathValues(input) {
+  if (!input || typeof input !== 'object') return [];
+  const out = [];
+  for (const key of ['path', 'file_path', 'filePath', 'target_file', 'targetFile', 'notebook_path']) {
+    if (typeof input[key] === 'string' && input[key].trim()) out.push(input[key].trim());
+  }
+  if (Array.isArray(input.paths)) {
+    for (const p of input.paths) if (typeof p === 'string' && p.trim()) out.push(p.trim());
+  }
+  return out;
+}
+
+function mutatingInput(part) {
+  const name = String(part?.name || '');
+  if (MUTATING_TOOL_RE.test(name)) return part.input || {};
+  if (/^calldynamictool$/i.test(name) && MUTATING_TOOL_RE.test(String(part?.input?.toolName || ''))) {
+    return part.input?.arguments && typeof part.input.arguments === 'object' ? part.input.arguments : {};
+  }
+  return null;
+}
+
+export function touchedRelPathsFromJsonlText(text, cwd) {
+  const touched = new Set();
+  for (const line of String(text || '').split('\n')) {
+    if (!line.trim()) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const content = row?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if (part?.type !== 'tool_use') continue;
+      const input = mutatingInput(part);
+      if (!input) continue;
+      for (const raw of toolPathValues(input)) {
+        const rel = relUnderCwd(cwd, raw);
+        if (rel) touched.add(rel.toLowerCase());
+      }
+    }
+  }
+  return touched;
+}
+
+function relUnderCwd(cwd, raw) {
+  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(cwd, raw);
+  const root = path.resolve(cwd);
+  const absKey = abs.toLowerCase();
+  const rootKey = root.toLowerCase();
+  if (absKey === rootKey) return '';
+  const prefix = rootKey.endsWith('\\') || rootKey.endsWith('/') ? rootKey : rootKey + path.sep;
+  if (!absKey.startsWith(prefix) && !absKey.startsWith(rootKey + '/') && !absKey.startsWith(rootKey + '\\')) return null;
+  return path.relative(root, abs).replace(/\\/g, '/');
+}
+
+function sessionJsonlPaths(sessionId) {
+  const found = findSessionFile(sessionId);
+  const paths = [];
+  if (found?.filePath && String(found.filePath).endsWith('.jsonl')) paths.push(found.filePath);
+  const uuid = extractCursorUuid(sessionId);
+  if (uuid) {
+    const storage = resolveCursorStorage(uuid);
+    if (storage?.filePath && String(storage.filePath).endsWith('.jsonl')) paths.push(storage.filePath);
+    for (const hit of findTranscriptPaths(uuid)) {
+      if (hit?.filePath) paths.push(hit.filePath);
+    }
+  }
+  return [...new Set(paths)];
+}
+
+export async function sessionTouchedRelPaths(sessionId, cwd) {
+  const touched = new Set();
+  for (const filePath of sessionJsonlPaths(sessionId)) {
+    let text = '';
+    try { text = await fsp.readFile(filePath, 'utf8'); } catch { continue; }
+    for (const rel of touchedRelPathsFromJsonlText(text, cwd)) touched.add(rel);
+  }
+  return touched;
+}
 
 function parsePorcelainZ(stdout) {
   const entries = [];
@@ -148,8 +230,9 @@ export async function getSessionDiff(sessionId) {
     };
   }
 
+  const touched = await sessionTouchedRelPaths(sessionId, cwd);
   const st = await gitRun(cwd, ['status', '--porcelain=v1', '-z']);
-  const entries = parsePorcelainZ(st.stdout);
+  const entries = parsePorcelainZ(st.stdout).filter((e) => touched.has(String(e.path || '').replace(/\\/g, '/').toLowerCase()));
   const num = parseNumstat(
     (await gitRun(cwd, ['diff', '--numstat'])).stdout
     + '\n'
@@ -200,6 +283,10 @@ export async function keepFile(sessionId, relPath) {
   const cwd = await resolveSessionCwd(sessionId);
   if (!cwd) return { ok: false, reason: '无法解析工作区' };
   resolveSafePath(cwd, relPath);
+  const touched = await sessionTouchedRelPaths(sessionId, cwd);
+  if (!touched.has(String(relPath).replace(/\\/g, '/').toLowerCase())) {
+    return { ok: false, reason: '这个会话没有改过该文件' };
+  }
   const r = await gitRun(cwd, ['add', '--', relPath]);
   if (r.code !== 0) return { ok: false, reason: r.stderr || 'git add failed' };
   return { ok: true, path: relPath, kept: true };
@@ -214,6 +301,8 @@ export async function undoFile(sessionId, relPath) {
   const rel = relPath.replace(/\\/g, '/');
   const ent = entries.find((e) => e.path.replace(/\\/g, '/') === rel);
   if (!ent) return { ok: false, reason: '文件不在变更列表中' };
+  const touched = await sessionTouchedRelPaths(sessionId, cwd);
+  if (!touched.has(rel.toLowerCase())) return { ok: false, reason: '这个会话没有改过该文件' };
   if (ent.status === 'untracked') {
     await fsp.unlink(abs);
     return { ok: true, path: relPath, undone: true };

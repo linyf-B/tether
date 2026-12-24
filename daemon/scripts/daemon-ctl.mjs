@@ -26,6 +26,7 @@ const PORT = Number(process.env.TETHER_PORT || 47823);
 const NODE25_CANDIDATES = [
   process.env.NVM_HOME ? path.join(process.env.NVM_HOME, 'v25.1.0', 'node.exe') : '',
   process.env.NVM_SYMLINK ? path.join(process.env.NVM_SYMLINK, 'node.exe') : '',
+  'E:\\soft\\nvm\\v25.1.0\\node.exe',
 ].filter(Boolean);
 const SPAWN_HIDDEN_VBS = path.join(__dirname, 'spawn-hidden.vbs');
 
@@ -218,10 +219,10 @@ async function stop() {
   // 若 PID 丢失但仍占端口，尽力用端口查杀（仅本机开发）
   if (await portOpen() && process.platform === 'win32') {
     try {
-      spawn('powershell', [
+      spawnSync('powershell', [
         '-NoProfile', '-Command',
         `Get-NetTCPConnection -LocalPort ${PORT} -State Listen -EA SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -EA SilentlyContinue }`,
-      ], { windowsHide: true, stdio: 'ignore' });
+      ], { windowsHide: true, stdio: 'ignore', timeout: 8000 });
     } catch { /* */ }
   }
   try { await fsp.unlink(PID_FILE); } catch { /* */ }

@@ -60,7 +60,13 @@ class PairActivity : AppCompatActivity() {
             binding.btnOpen.visibility = View.GONE
             binding.btnRepair.visibility = View.GONE
         } else {
-            binding.statusText.text = "已配对\n$url"
+            val host = try {
+                val uri = android.net.Uri.parse(url)
+                uri.host + (if (uri.path.isNullOrBlank() || uri.path == "/") "" else uri.path)
+            } catch (_: Exception) {
+                "已保存地址"
+            }
+            binding.statusText.text = "已配对\n$host"
             binding.btnOpen.visibility = View.VISIBLE
             binding.btnRepair.visibility = View.VISIBLE
         }
@@ -77,7 +83,7 @@ class PairActivity : AppCompatActivity() {
     private fun startScan() {
         IntentIntegrator(this)
             .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt("对准 Windows Tether 连接页二维码")
+            .setPrompt("对准 Tether 配对二维码")
             .setBeepEnabled(false)
             .setOrientationLocked(true)
             .setCaptureActivity(PortraitCaptureActivity::class.java)

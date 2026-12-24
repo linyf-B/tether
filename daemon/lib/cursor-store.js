@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
+import { createRequire } from 'node:module';
 import {
-  acpSessionsRoot, cursorChatsRoot, cursorProjectsRoot,
+  acpSessionsRoot, cursorChatsRoot, cursorProjectsRoot, tetherDataDir,
 } from './paths.js';
 
 export const CURSOR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +62,10 @@ export function extractUserQuery(raw) {
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+  // Cursor 会把系统说明写成 user 角色；没有 user_query 的系统块不能进会话气泡。
+  if (/<\/?(?:available_subagent_types|agent_skills|user_info|system_notification|always_applied_workspace_rules|dynamic_tools?|agent_transcripts)\b/i.test(s)) {
+    return '';
   }
   return s
     .replace(/<timestamp>[\s\S]*?<\/timestamp>/gi, '')
@@ -240,6 +246,7 @@ export function pickCursorTitle(rec, extras = {}) {
     { raw: cliStoreTitle, source: 'ai-title', fn: cursorTitleFromNamedSource },
     { raw: rec.ide?.title, source: 'acp', fn: cursorTitleFromNamedSource },
     { raw: rec.cli?.name, source: 'cli-name', fn: cursorTitleFromNamedSource },
+    { raw: rec.composer?.name, source: 'cli-name', fn: cursorTitleFromNamedSource },
     { raw: rec.transcript?.title, source: 'prompt', fn: cursorTitleFromPrompt },
     { raw: rec.transcript?.lastUser, source: 'prompt', fn: cursorTitleFromPrompt },
   ];
@@ -305,9 +312,16 @@ async function readTranscriptLeadingTitle(filePath) {
   }
 }
 
+const jsonFileCache = new Map();
+
 async function readJson(filePath) {
   try {
-    return JSON.parse(await fsp.readFile(filePath, 'utf8'));
+    const st = await fsp.stat(filePath);
+    const hit = jsonFileCache.get(filePath);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.value;
+    const value = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+    jsonFileCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, value });
+    return value;
   } catch {
     return null;
   }
@@ -352,14 +366,22 @@ function decodeHexMetaValue(hex) {
   }
 }
 
+const chatsNameCache = new Map();
+
 /** chats/store.db 的 meta 表里 name（hex JSON） */
 async function readChatsNameFromStore(dirPath) {
+  loadDiskListCache();
   const dbPath = path.join(dirPath, 'store.db');
   if (!fs.existsSync(dbPath)) return null;
+  let st;
+  try { st = await fsp.stat(dbPath); } catch { return null; }
+  const cacheKey = `${dbPath}:${st.mtimeMs}:${st.size}`;
+  if (chatsNameCache.has(cacheKey)) return chatsNameCache.get(cacheKey);
   const mod = await loadSqlite();
   if (!mod?.DatabaseSync) return null;
   const { DatabaseSync } = mod;
   let db;
+  let found = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     const rows = db.prepare('SELECT key, value FROM meta').all();
@@ -369,35 +391,51 @@ async function readChatsNameFromStore(dirPath) {
         const raw = row.value;
         if (typeof raw === 'string' && /^[0-9a-f]+$/i.test(raw)) {
           const o = decodeHexMetaValue(raw);
-          if (typeof o?.name === 'string' && o.name.trim()) return o.name.trim();
-          if (typeof o === 'string' && o.trim()) return o.trim();
+          if (typeof o?.name === 'string' && o.name.trim()) {
+            found = o.name.trim();
+            break;
+          }
+          if (typeof o === 'string' && o.trim()) {
+            found = o.trim();
+            break;
+          }
         }
         if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
           try {
             const text = Buffer.from(raw).toString('utf8');
             const o = JSON.parse(text);
-            if (typeof o?.name === 'string') return o.name.trim();
+            if (typeof o?.name === 'string' && o.name.trim()) {
+              found = o.name.trim();
+              break;
+            }
           } catch { /* */ }
         }
       }
     }
-    for (const row of rows) {
-      const raw = row.value;
-      if (typeof raw === 'string' && /^[0-9a-f]{20,}$/i.test(raw)) {
-        const o = decodeHexMetaValue(raw);
-        if (typeof o?.name === 'string' && o.name.trim()) return o.name.trim();
+    if (!found) {
+      for (const row of rows) {
+        const raw = row.value;
+        if (typeof raw === 'string' && /^[0-9a-f]{20,}$/i.test(raw)) {
+          const o = decodeHexMetaValue(raw);
+          if (typeof o?.name === 'string' && o.name.trim()) {
+            found = o.name.trim();
+            break;
+          }
+        }
       }
     }
   } catch { /* */ } finally {
     try { db?.close(); } catch { /* */ }
   }
-  return null;
+  chatsNameCache.set(cacheKey, found);
+  return found;
 }
 
 /** store.db blobs 内 <title> / ai-title（限量扫描，避免全盘慢扫） */
 const storeAiTitleCache = new Map();
 
 async function readStoreBlobAiTitle(dirPath) {
+  loadDiskListCache();
   if (!dirPath) return null;
   const dbPath = path.join(dirPath, 'store.db');
   if (!fs.existsSync(dbPath)) return null;
@@ -459,7 +497,7 @@ async function readStoreBlobAiTitle(dirPath) {
   return found;
 }
 
-export const CURSOR_RUNNING_WINDOW_MS = 2 * 60 * 1000;
+export const CURSOR_RUNNING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 /** 从文本块中从后往前找第一条可解析 JSON 行 */
 function parseLastJsonLineFromTailText(text) {
@@ -508,23 +546,85 @@ export async function readCursorTranscriptLastEvent(filePath) {
   }
 }
 
-/** Cursor transcript 文件会话状态：最后一条 turn_ended → 'idle'；否则仅当 mtime 在窗口内 → 'running'；其余 'idle' */
+/** Agents 长轮次可能迟迟不写 jsonl，但会更新同目录 compaction。 */
+export async function transcriptActivityMs(filePath, jsonlMtimeMs = 0) {
+  let m = Number(jsonlMtimeMs) || 0;
+  try {
+    const st = await fsp.stat(filePath);
+    if (st.mtimeMs > m) m = st.mtimeMs;
+  } catch { /* */ }
+  const compactionDir = path.join(path.dirname(filePath), 'compaction');
+  try {
+    const names = await fsp.readdir(compactionDir);
+    for (const name of names) {
+      try {
+        const st = await fsp.stat(path.join(compactionDir, name));
+        if (st.mtimeMs > m) m = st.mtimeMs;
+      } catch { /* */ }
+    }
+  } catch { /* */ }
+  return m;
+}
+
+/** Cursor transcript 文件会话状态：最后一条 turn_ended → 'idle'；否则仅当活动时间在窗口内 → 'running'；其余 'idle' */
 export async function deriveCursorTranscriptState(filePath, { windowMs = CURSOR_RUNNING_WINDOW_MS } = {}) {
   const ev = await readCursorTranscriptLastEvent(filePath);
   if (!ev) return 'idle';
-  if (ev.turnEnded === true) return 'idle';
-  if (Date.now() - ev.mtimeMs < windowMs) return 'running';
+  const activityMs = await transcriptActivityMs(filePath, ev.mtimeMs);
+  // 上一轮已经 turn_ended，但本轮还没写入 jsonl 时，compaction 会继续更新。
+  const compactionAhead = activityMs > (ev.mtimeMs || 0) + 1500;
+  if (ev.turnEnded === true && !compactionAhead) return 'idle';
+  if (Date.now() - activityMs < windowMs) return 'running';
   return 'idle';
 }
 
 /** @type {Map<string, { mtimeMs: number, size: number, meta: object }>} */
 const transcriptScanCache = new Map();
+let diskListCacheLoaded = false;
+let diskListCacheTimer = null;
+
+function diskListCachePath() {
+  return path.join(tetherDataDir(), 'cursor-list-cache.json');
+}
+
+function loadDiskListCache() {
+  if (diskListCacheLoaded) return;
+  diskListCacheLoaded = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(diskListCachePath(), 'utf8'));
+    for (const [key, value] of Object.entries(raw.names || {})) chatsNameCache.set(key, value);
+    for (const [key, value] of Object.entries(raw.blobs || {})) storeAiTitleCache.set(key, value);
+    for (const [key, value] of Object.entries(raw.transcripts || {})) {
+      if (value && typeof value === 'object') transcriptScanCache.set(key, value);
+    }
+  } catch { /* 没有缓存文件时照常扫描 */ }
+}
+
+function saveDiskListCache() {
+  try {
+    const names = Object.fromEntries(chatsNameCache);
+    const blobs = Object.fromEntries(storeAiTitleCache);
+    const transcripts = Object.fromEntries(transcriptScanCache);
+    fs.mkdirSync(tetherDataDir(), { recursive: true });
+    fs.writeFileSync(diskListCachePath(), JSON.stringify({ names, blobs, transcripts }), 'utf8');
+  } catch { /* */ }
+}
+
+function scheduleDiskListCacheSave() {
+  if (diskListCacheTimer) return;
+  diskListCacheTimer = setTimeout(() => {
+    diskListCacheTimer = null;
+    saveDiskListCache();
+  }, 200);
+}
 
 async function scanTranscript(filePath, projectKey) {
+  loadDiskListCache();
   const st = await fsp.stat(filePath);
   const uuid = path.basename(filePath, '.jsonl');
+  const activityMs = await transcriptActivityMs(filePath, st.mtimeMs);
   const hit = transcriptScanCache.get(filePath);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.activityMs === activityMs) {
     return { ...hit.meta, rel: relTime(hit.meta.lastActivityMs) };
   }
 
@@ -543,41 +643,41 @@ async function scanTranscript(filePath, projectKey) {
   let lastUser = null;
   let lastAssistant = null;
   let lastTool = null;
-  let lastTs = st.mtimeMs;
+  let lastTs = activityMs;
+  let turnEnded = false;
+  let lastStatus = null;
+  let sawLast = false;
 
-  for (const line of lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
     if (!line.trim()) continue;
     let o;
     try { o = JSON.parse(line); } catch { continue; }
-    if (o.type === 'ai-title' && o.aiTitle) aiTitle = o.aiTitle;
+    if (!sawLast) {
+      turnEnded = o.type === 'turn_ended';
+      lastStatus = o.status || null;
+      sawLast = true;
+    }
+    if (!aiTitle && o.type === 'ai-title' && o.aiTitle) aiTitle = o.aiTitle;
     const role = transcriptLineRole(o);
     const content = o.message?.content;
     const text = extractText(content);
-    if (role === 'user' && text) {
+    if (!lastUser && role === 'user' && text) {
       const clean = userQueryPlain(text).slice(0, 120);
       if (clean) lastUser = clean;
     }
     if (role === 'assistant') {
-      if (text) lastAssistant = stripQueryTags(text).slice(0, 120);
-      if (Array.isArray(content)) {
-        for (const c of content) {
-          if (c?.type === 'tool_use') lastTool = { name: c.name, input: c.input };
+      if (!lastAssistant && text) lastAssistant = stripQueryTags(text).slice(0, 120);
+      if (!lastTool && Array.isArray(content)) {
+        for (let c = content.length - 1; c >= 0; c -= 1) {
+          if (content[c]?.type === 'tool_use') {
+            lastTool = { name: content[c].name, input: content[c].input };
+            break;
+          }
         }
       }
     }
-  }
-
-  let turnEnded = false;
-  let lastStatus = null;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    try {
-      const o = JSON.parse(line);
-      turnEnded = o.type === 'turn_ended';
-      lastStatus = o.status || null;
-      break;
-    } catch { continue; }
+    if (sawLast && lastUser && lastAssistant && lastTool) break;
   }
 
   const meta = {
@@ -595,8 +695,10 @@ async function scanTranscript(filePath, projectKey) {
     model: 'Cursor Agent',
     turnEnded,
     lastStatus,
+    jsonlMtimeMs: st.mtimeMs,
+    compactionAhead: activityMs > st.mtimeMs + 1500,
   };
-  transcriptScanCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, meta });
+  transcriptScanCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, activityMs, meta });
   return { ...meta, rel: relTime(lastTs) };
 }
 
@@ -619,6 +721,9 @@ function lastPreviewFromTranscript(meta) {
 }
 
 async function pickTitleWithStore(rec) {
+  if (cursorTitleFromNamedSource(rec.transcript?.aiTitle)) {
+    return pickCursorTitle(rec);
+  }
   const ideStoreTitle = rec.ide?.dir ? await readStoreBlobAiTitle(rec.ide.dir) : null;
   const cliStoreTitle = rec.cli?.dir ? await readStoreBlobAiTitle(rec.cli.dir) : null;
   return pickCursorTitle(rec, { ideStoreTitle, cliStoreTitle });
@@ -628,11 +733,30 @@ function pickCwd(rec) {
   return rec.ide?.cwd || rec.cli?.cwd || null;
 }
 
+/** chats meta 里的 cwd 经常是仓库子目录。有 projectKey 时回到项目根；否则向上找到最近的 git 根。 */
+function liftCursorWorkspace(cwd, projectKey) {
+  const decoded = projectKey ? decodeProjectKey(projectKey) : null;
+  const start = decoded || cwd;
+  if (!start) return null;
+  let cur = path.resolve(String(start).replace(/\//g, path.sep));
+  const original = cur;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      if (fs.existsSync(path.join(cur, '.git'))) return cur;
+    } catch { /* */ }
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return original;
+}
+
 function pickUpdatedAt(rec) {
   let m = 0;
   if (rec.ide) m = Math.max(m, rec.ide.updatedAtMs || 0);
   if (rec.cli) m = Math.max(m, rec.cli.updatedAtMs || 0);
   if (rec.transcript) m = Math.max(m, rec.transcript.lastActivityMs || 0);
+  if (rec.composer) m = Math.max(m, rec.composer.lastUpdatedAt || 0);
   return m || Date.now();
 }
 
@@ -653,8 +777,10 @@ async function isDispatchedCursorRec(rec, dispatchedSet) {
 function classifyOrigin(rec, dispatchedSet, extraDispatched = false) {
   if (dispatchedSet.has(rec.uuid) || extraDispatched) return 'dispatched';
   if (rec.ide && !dispatchedSet.has(rec.uuid)) return 'ide';
-  if (rec.cli) return 'cli';
-  if (rec.transcript) return 'cli';
+  // 新版 Cursor / Agents 会话写在 ~/.cursor/chats；当前窗口里的对话还经常只落 agent-transcripts。
+  if (rec.cli) return 'ide';
+  if (rec.transcript) return 'ide';
+  if (rec.composer) return 'ide';
   return 'cli';
 }
 
@@ -695,7 +821,10 @@ function buildSubagentTranscriptIndex() {
 }
 
 function getSubagentTranscriptIndex() {
-  return subagentTranscriptIndex || buildSubagentTranscriptIndex();
+  if (subagentTranscriptIndex && Date.now() - subagentIndexAt < 4000) return subagentTranscriptIndex;
+  const index = buildSubagentTranscriptIndex();
+  subagentIndexAt = Date.now();
+  return index;
 }
 
 /** subagent 目录反查得到的父 uuid，列表需保留父会话以免子 Agent 成孤儿 */
@@ -707,8 +836,11 @@ function getSubagentParentUuidSet() {
   return parents;
 }
 
+let subagentIndexAt = 0;
+
 export function resetSubagentTranscriptIndex() {
   subagentTranscriptIndex = null;
+  subagentIndexAt = 0;
 }
 
 /** @returns {{ filePath: string, parentUuid: string, projectKey: string } | null} */
@@ -734,7 +866,8 @@ async function readDraftHints(rec) {
     );
     messageCount = hasContent ? 1 : 0;
   }
-  const rawTitle = rec.ide?.title || rec.cli?.name || rec.transcript?.title || rec.transcript?.aiTitle;
+  const rawTitle = rec.ide?.title || rec.cli?.name || rec.composer?.name || rec.transcript?.title || rec.transcript?.aiTitle;
+  if (rec.composer && messageCount == null) messageCount = rec.composer.name ? 1 : 0;
   return { title: rawTitle, hasConversation, messageCount };
 }
 
@@ -779,7 +912,7 @@ async function scanSubagentRows(ctx) {
         sources: ['subagent'],
         state: (() => {
           const liveWindowMs = CURSOR_RUNNING_WINDOW_MS;
-          const ended = tr.turnEnded === true;
+          const ended = tr.turnEnded === true && tr.compactionAhead !== true;
           return !ended && (Date.now() - updatedAtMs < liveWindowMs) ? 'live' : 'done';
         })(),
         live: false,
@@ -832,20 +965,30 @@ export function decodeProjectKey(projectKey) {
 
   let cur = `${drive}\\`;
   let matched = 0;
-  for (const seg of parts) {
+  let index = 0;
+  while (index < parts.length) {
     let next = null;
-    for (const v of variants(seg)) {
-      const cand = path.join(cur, v);
-      try {
-        if (fs.existsSync(cand) && fs.statSync(cand).isDirectory()) { next = cand; break; }
-      } catch { /* */ }
+    let used = 0;
+    for (let end = parts.length; end > index; end -= 1) {
+      const seg = parts.slice(index, end).join('-');
+      for (const v of variants(seg)) {
+        const cand = path.join(cur, v);
+        try {
+          if (fs.existsSync(cand) && fs.statSync(cand).isDirectory()) {
+            next = cand;
+            used = end - index;
+            break;
+          }
+        } catch { /* */ }
+      }
+      if (next) break;
     }
     if (!next) {
-      // 遇到 workspace hash 之类的不存在段：从下一段重新开始拼
-      // （例如 ...-Temp-<uuid> 里的 uuid 不存在，直接放弃以免误判）
+      // 连字符目录名要整段拼回去。拼不出来才放弃，避免把 hash 误判成路径。
       return null;
     }
     cur = next;
+    index += used;
     matched += 1;
   }
   return matched >= 2 ? cur : null;
@@ -908,7 +1051,15 @@ export function workspaceFromProjectDir(root) {
 /**
  * 从 acp / chats 的 meta 反查 workspace
  */
-export function findWorkspaceByUuid(uuid) {
+export function workspacePathMatches(cwd, workspace) {
+  const norm = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+/g, '\\').replace(/\\+$/, '').toLowerCase();
+  const got = norm(cwd);
+  const want = norm(workspace);
+  if (!got || !want) return false;
+  return got === want || got.startsWith(`${want}\\`) || want.startsWith(`${got}\\`);
+}
+
+export function findWorkspaceByUuid(uuid, { allowDefault = true } = {}) {
   const acpDir = path.join(acpSessionsRoot(), uuid);
   try {
     const meta = JSON.parse(fs.readFileSync(path.join(acpDir, 'meta.json'), 'utf8'));
@@ -945,15 +1096,15 @@ export function findWorkspaceByUuid(uuid) {
       if (decoded) return decoded;
     }
   } catch { /* */ }
-  // 最后兜底：环境变量
-  if (process.env.TETHER_DEFAULT_WORKSPACE && fs.existsSync(process.env.TETHER_DEFAULT_WORKSPACE)) {
+  // 最后兜底：环境变量。新建会话核对仓库时不能走这条，否则空 cwd 会被当成目标仓库。
+  if (allowDefault && process.env.TETHER_DEFAULT_WORKSPACE && fs.existsSync(process.env.TETHER_DEFAULT_WORKSPACE)) {
     return process.env.TETHER_DEFAULT_WORKSPACE;
   }
 
   return null;
 }
 
-function findTranscriptPaths(uuid) {
+export function findTranscriptPaths(uuid) {
   const out = [];
   const root = cursorProjectsRoot();
   if (!fs.existsSync(root)) return out;
@@ -990,6 +1141,7 @@ export function resolveCursorStorage(uuid) {
     const best = transcripts[0];
     return { kind: 'transcript', filePath: best.filePath, projectKey: best.projectKey };
   }
+  if (composerUuidSet.has(uuid) || composerExistsSync(uuid)) return { kind: 'composer', uuid };
   return null;
 }
 
@@ -1046,6 +1198,15 @@ export function findSessionFileForCursor(sessionId) {
       chatsDir: storage.chatsDir,
     };
   }
+  if (storage.kind === 'composer') {
+    return {
+      tool: 'cursor',
+      filePath: null,
+      sessionId: canonicalId,
+      composerOnly: true,
+      acpUuid: uuid,
+    };
+  }
   return {
     tool: 'cursor',
     filePath: storage.filePath,
@@ -1080,7 +1241,47 @@ export function findSessionFileLegacy(sessionId) {
  * 扫描三类来源并按 uuid 归并
  * @returns {Promise<Map<string, object>>}
  */
+async function mapPool(items, limit, worker) {
+  const out = new Array(items.length);
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) || 0 }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      out[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return out;
+}
+
+let mergedRecordsCache = null;
+let mergedRecordsCacheAt = 0;
+const composerUuidSet = new Set();
+
+function composerExistsSync(uuid) {
+  try {
+    const require = createRequire(import.meta.url);
+    const { DatabaseSync } = require('node:sqlite');
+    const dbPath = process.env.TETHER_CURSOR_DB
+      || path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+    if (!fs.existsSync(dbPath)) return false;
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare('SELECT 1 AS ok FROM cursorDiskKV WHERE key = ?').get(`composerData:${uuid}`);
+      if (row) composerUuidSet.add(uuid);
+      return Boolean(row);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 async function scanMergedRecords() {
+  loadDiskListCache();
+  if (mergedRecordsCache && Date.now() - mergedRecordsCacheAt < 2500) return mergedRecordsCache;
   const byUuid = new Map();
 
   const ensure = (uuid) => {
@@ -1125,6 +1326,7 @@ async function scanMergedRecords() {
       let st;
       try { st = await fsp.stat(hashDir); } catch { continue; }
       if (!st.isDirectory()) continue;
+      await new Promise((resolve) => setImmediate(resolve));
       for (const uuid of await fsp.readdir(hashDir)) {
         if (!CURSOR_UUID_RE.test(uuid)) continue;
         const dir = path.join(hashDir, uuid);
@@ -1133,13 +1335,20 @@ async function scanMergedRecords() {
           if (!dst.isDirectory()) continue;
         } catch { continue; }
         const meta = await readJson(path.join(dir, 'meta.json'));
-        const name = await readChatsNameFromStore(dir);
+        const metaName = typeof meta?.name === 'string' && meta.name.trim()
+          ? meta.name.trim()
+          : (typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : '');
+        const name = metaName || await readChatsNameFromStore(dir);
         const rec = ensure(uuid);
         const updatedAtMs = meta?.updatedAtMs || await dirMtimeMs(dir);
         const entry = {
           name,
           cwd: meta?.cwd || null,
           updatedAtMs,
+          createdAtMs: meta?.createdAtMs || updatedAtMs,
+          hasConversation: meta && Object.prototype.hasOwnProperty.call(meta, 'hasConversation')
+            ? meta.hasConversation
+            : undefined,
           dir,
           workspaceHash: hash,
         };
@@ -1158,6 +1367,7 @@ async function scanMergedRecords() {
       const transcripts = path.join(root, projectKey, 'agent-transcripts');
       let dirs = [];
       try { dirs = await fsp.readdir(transcripts); } catch { continue; }
+      await new Promise((resolve) => setImmediate(resolve));
       for (const d of dirs) {
         const dir = path.join(transcripts, d);
         try {
@@ -1165,22 +1375,51 @@ async function scanMergedRecords() {
           if (!dst.isDirectory()) continue;
         } catch { continue; }
         const files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.jsonl') && !f.includes('subagent'));
+        const jobs = [];
         for (const f of files) {
           const fp = path.join(dir, f);
           const uuid = path.basename(f, '.jsonl');
           if (!CURSOR_UUID_RE.test(uuid)) continue;
+          jobs.push({ fp, uuid });
+        }
+        const scanned = await mapPool(jobs, 8, async (job) => {
           try {
-            const tr = await scanTranscript(fp, projectKey);
-            const rec = ensure(uuid);
-            if (!rec.transcript || tr.lastActivityMs >= rec.transcript.lastActivityMs) {
-              rec.transcript = tr;
-            }
-          } catch { /* */ }
+            return { uuid: job.uuid, tr: await scanTranscript(job.fp, projectKey) };
+          } catch {
+            return null;
+          }
+        });
+        for (const hit of scanned) {
+          if (!hit) continue;
+          const rec = ensure(hit.uuid);
+          if (!rec.transcript || hit.tr.lastActivityMs >= rec.transcript.lastActivityMs) {
+            rec.transcript = hit.tr;
+          }
         }
       }
     }
   } catch { /* */ }
 
+  try {
+    const { listComposerSessionIndex } = await import('./cursor-composer.js');
+    const composers = await listComposerSessionIndex();
+    const recentBefore = Date.now() - 14 * 24 * 3600 * 1000;
+    composerUuidSet.clear();
+    for (const item of composers) composerUuidSet.add(item.uuid);
+    for (const item of composers) {
+      if (byUuid.has(item.uuid)) {
+        byUuid.get(item.uuid).composer = item;
+        continue;
+      }
+      if (!item.lastUpdatedAt || item.lastUpdatedAt < recentBefore) continue;
+      if (!item.name) continue;
+      const rec = ensure(item.uuid);
+      rec.composer = item;
+    }
+  } catch { /* 会话库读失败时仍返回已扫到的会话 */ }
+
+  mergedRecordsCache = byUuid;
+  mergedRecordsCacheAt = Date.now();
   return byUuid;
 }
 
@@ -1194,7 +1433,7 @@ async function scanMergedRecords() {
  */
 export async function buildCursorListSessions(ctx) {
   const { resolveCursorWorkspace } = await import('./cursor-send.js');
-  resetSubagentTranscriptIndex();
+  loadDiskListCache();
   const subagentUuids = getSubagentTranscriptIndex();
   const subagentParentUuids = getSubagentParentUuidSet();
   const merged = await scanMergedRecords();
@@ -1211,9 +1450,9 @@ export async function buildCursorListSessions(ctx) {
     if (isCursorDraftSession(draftPayload) && !subagentParentUuids.has(rec.uuid)) continue;
 
     const cwd = pickCwd(rec);
-    const workspace = cwd || (rec.transcript?.projectKey
-      ? resolveCursorWorkspace(rec.transcript.projectKey)
-      : null);
+    const workspace = liftCursorWorkspace(cwd, rec.transcript?.projectKey)
+      || (rec.transcript?.projectKey ? resolveCursorWorkspace(rec.transcript.projectKey) : null)
+      || cwd;
     const updatedAtMs = pickUpdatedAt(rec);
     const sources = [];
     if (rec.ide) sources.push('ide');
@@ -1221,6 +1460,9 @@ export async function buildCursorListSessions(ctx) {
     if (rec.transcript) sources.push('transcript');
 
     const extraDispatched = await isDispatchedCursorRec(rec, ctx.dispatchedIds);
+    if (rows.length > 0 && rows.length % 12 === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     const origin = classifyOrigin(rec, ctx.dispatchedIds, extraDispatched);
     const readOnly = origin === 'dispatched';
     const canSend = !readOnly && Boolean(workspace);
@@ -1238,7 +1480,7 @@ export async function buildCursorListSessions(ctx) {
       || ctx.pendingBySession.get(`${LEGACY_ACP_PREFIX}${rec.uuid}`)
       || 0;
     const liveWindowMs = CURSOR_RUNNING_WINDOW_MS;
-    const ended = rec.transcript?.turnEnded === true;
+    const ended = rec.transcript?.turnEnded === true && rec.transcript?.compactionAhead !== true;
     let state = !ended && (Date.now() - updatedAtMs < liveWindowMs) ? 'live' : 'done';
     if (wait) state = 'wait';
 
@@ -1284,6 +1526,7 @@ export async function buildCursorListSessions(ctx) {
   }
 
   rows.push(...(await scanSubagentRows(ctx)));
+  scheduleDiskListCacheSave();
 
   rows.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
   return rows;
@@ -1345,11 +1588,89 @@ export async function getAcpMetaForSession(sessionId) {
       lastActivityMs: meta?.updatedAtMs || await dirMtimeMs(storage.chatsDir),
     };
   }
+  if (transcript) {
+    const picked = pickCursorTitle({ uuid, ide: null, cli: null, transcript });
+    return {
+      uuid,
+      title: picked.title,
+      titleFull: picked.titleFull,
+      titleSource: picked.titleSource,
+      cwd: null,
+      lastActivityMs: transcript.lastActivityMs || 0,
+    };
+  }
   return null;
+}
+
+/** 列出某时刻之后新建的 Cursor chats 会话，供手机新建会话回填 id。 */
+export async function listCursorChatsCreatedAfter(sinceMs) {
+  const out = [];
+  const root = cursorChatsRoot();
+  let hashes = [];
+  try { hashes = await fsp.readdir(root); } catch { return out; }
+  for (const hash of hashes) {
+    const hashDir = path.join(root, hash);
+    let inner = [];
+    try { inner = await fsp.readdir(hashDir); } catch { continue; }
+    for (const uuid of inner) {
+      if (!CURSOR_UUID_RE.test(uuid)) continue;
+      const dir = path.join(hashDir, uuid);
+      const meta = await readJson(path.join(dir, 'meta.json'));
+      let createdAtMs = Number(meta?.createdAtMs || 0);
+      if (!createdAtMs) {
+        try { createdAtMs = (await fsp.stat(dir)).birthtimeMs || (await fsp.stat(dir)).ctimeMs; } catch { createdAtMs = 0; }
+      }
+      if (createdAtMs + 2000 < sinceMs) continue;
+      out.push({
+        uuid,
+        id: formatCursorSessionId(uuid),
+        cwd: meta?.cwd || findWorkspaceByUuid(uuid, { allowDefault: false }),
+        createdAtMs,
+        hasConversation: meta?.hasConversation,
+        title: meta?.name || meta?.title || null,
+      });
+    }
+  }
+  try {
+    const projectsRoot = cursorProjectsRoot();
+    for (const projectKey of await fsp.readdir(projectsRoot)) {
+      const transcripts = path.join(projectsRoot, projectKey, 'agent-transcripts');
+      let dirs = [];
+      try { dirs = await fsp.readdir(transcripts); } catch { continue; }
+      for (const uuid of dirs) {
+        if (!CURSOR_UUID_RE.test(uuid)) continue;
+        if (out.some((row) => row.uuid === uuid)) continue;
+        const dir = path.join(transcripts, uuid);
+        let createdAtMs = 0;
+        try {
+          const st = await fsp.stat(dir);
+          createdAtMs = st.birthtimeMs || st.ctimeMs || st.mtimeMs;
+        } catch { continue; }
+        if (createdAtMs + 2000 < sinceMs) continue;
+        const projectRoot = path.join(projectsRoot, projectKey);
+        out.push({
+          uuid,
+          id: formatCursorSessionId(uuid),
+          cwd: decodeProjectKey(projectKey) || workspaceFromProjectDir(projectRoot) || null,
+          createdAtMs,
+          hasConversation: true,
+          title: null,
+        });
+      }
+    }
+  } catch { /* */ }
+
+  out.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return out;
 }
 
 export function clearCursorStoreCaches() {
   transcriptScanCache.clear();
   storeAiTitleCache.clear();
+  jsonFileCache.clear();
+  chatsNameCache.clear();
+  mergedRecordsCache = null;
+  mergedRecordsCacheAt = 0;
+  diskListCacheLoaded = true;
   resetSubagentTranscriptIndex();
 }

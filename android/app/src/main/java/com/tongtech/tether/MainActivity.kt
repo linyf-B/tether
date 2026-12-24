@@ -243,10 +243,6 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) {
-                    web.goBack()
-                    return
-                }
                 web.evaluateJavascript(
                     "(window.__tetherOnBack && window.__tetherOnBack()) === true"
                 ) { raw ->
@@ -263,7 +259,7 @@ class MainActivity : AppCompatActivity() {
                                 Toast.LENGTH_SHORT
                             ).show()
                         } else {
-                            finish()
+                            moveTaskToBack(true)
                         }
                     }
                 }

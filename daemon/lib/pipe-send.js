@@ -98,7 +98,10 @@ export async function sendInterrupt(sessionId) {
   }
   const key = JSON.parse(fs.readFileSync(live.keyFile, 'utf8'));
   const authLine = JSON.stringify({ type: 'auth', token: key.peerToken });
-  const interruptLine = JSON.stringify({ type: 'interrupt' });
+  const lines = [
+    JSON.stringify({ type: 'interrupt' }),
+    JSON.stringify({ type: 'control', action: 'interrupt' }),
+  ];
 
   try {
     await new Promise((resolve, reject) => {
@@ -113,16 +116,27 @@ export async function sendInterrupt(sessionId) {
       };
       socket.setTimeout(8000);
       socket.on('connect', () => {
-        socket.write(`${authLine}\n${interruptLine}\n`, (err) => {
+        socket.write(`${authLine}\n${lines.join('\n')}\n`, (err) => {
           if (err) return done(err);
-          setTimeout(() => done(), 150);
+          setTimeout(() => done(), 200);
         });
       });
       socket.on('error', done);
       socket.on('timeout', () => done(new Error('命名管道超时')));
     });
-    return { ok: true, stopped: true };
   } catch (e) {
     return { ok: false, stopped: false, reason: e.message || String(e) };
   }
+
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    const again = (await listLiveClaudeSessions()).find((s) => s.sessionId === sessionId && s.alive);
+    if (!again || again.status === 'idle') return { ok: true, stopped: true };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  const latest = (await listLiveClaudeSessions()).find((s) => s.sessionId === sessionId && s.alive);
+  if (latest && latest.status !== 'idle') {
+    return { ok: false, stopped: false, reason: '已发出停止，但 Claude 仍在运行' };
+  }
+  return { ok: true, stopped: true };
 }

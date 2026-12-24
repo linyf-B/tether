@@ -71,7 +71,26 @@ export async function listSubagents(sessionId) {
 
   const parsed = parseCursorSessionId(sessionId);
   if (!parsed) return { subagents: [] };
-  const transcripts = path.join(cursorProjectsRoot(), parsed.projectKey, 'agent-transcripts');
+  let projectKey = parsed.projectKey || found.projectKey || null;
+  if (!projectKey && found.filePath) {
+    const parts = String(found.filePath).replace(/\\/g, '/').split('/');
+    const idx = parts.lastIndexOf('agent-transcripts');
+    if (idx > 0) projectKey = parts[idx - 1];
+  }
+  if (!projectKey && parsed.chatId) {
+    try {
+      for (const d of await fsp.readdir(cursorProjectsRoot())) {
+        const candidate = path.join(cursorProjectsRoot(), d, 'agent-transcripts', parsed.chatId);
+        try {
+          await fsp.stat(candidate);
+          projectKey = d;
+          break;
+        } catch { /* next */ }
+      }
+    } catch { /* */ }
+  }
+  if (!projectKey) return { subagents: [] };
+  const transcripts = path.join(cursorProjectsRoot(), projectKey, 'agent-transcripts');
   const subagents = [];
   try {
     for (const d of await fsp.readdir(transcripts)) {

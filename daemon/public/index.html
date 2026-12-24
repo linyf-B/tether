@@ -35,6 +35,8 @@
     --ring-track:#22262E;
     --ring-fill:#B7DE8A;
     --unread:#E9A64E;
+    --warn:#E9A64E;
+    --surface:#121419;
     --serif:"Newsreader","Noto Serif SC","Songti SC",Georgia,serif;
     --sans:"Instrument Sans","PingFang SC","Microsoft YaHei",sans-serif;
     --mono:"JetBrains Mono",Consolas,monospace;
@@ -70,6 +72,8 @@
     --ring-track:#DDD6CA;
     --ring-fill:#3F7A3A;
     --unread:#B87A2E;
+    --warn:#B87A2E;
+    --surface:#FFFFFF;
   }
   html[data-size="sm"]{--fs:.92}
   html[data-size="lg"]{--fs:1.08}
@@ -257,6 +261,7 @@
 
   /* thread */
   .thread{display:flex;flex-direction:column;gap:13px;padding:14px 0 6px}
+  .thread-loading{padding:18px 4px;color:var(--text-2);font-size:13px}
   .msg-label{font-family:var(--mono);font-size:9.5px;color:var(--text-3);margin-bottom:5px;letter-spacing:.04em}
   .bubble{display:inline-block;max-width:92%;padding:10px 12px;border-radius:15px 15px 15px 5px;background:var(--card);border:1px solid var(--line-soft);font-size:13px;line-height:1.55;word-break:break-word}
   .msg.user{text-align:right}.msg.user .msg-label{text-align:right}
@@ -277,6 +282,20 @@
 
   .tool{border-radius:13px;background:var(--card);border:1px solid var(--line-soft);overflow:hidden}
   .tool.err{border-color:rgba(226,100,91,.35)}
+  .tool.running{border-color:rgba(233,166,78,.55);box-shadow:0 0 0 1px rgba(233,166,78,.18);animation:toolRun 1.4s ease-in-out infinite}
+  .tool.running .t-stat{color:var(--amber)}
+  .tool.running .t-stat::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;border:1.5px solid rgba(233,166,78,.35);border-top-color:var(--amber);animation:runSpin .7s linear infinite;vertical-align:-1px}
+  @keyframes toolRun{0%,100%{background:var(--card)}50%{background:rgba(233,166,78,.08)}}
+  @keyframes runSpin{to{transform:rotate(360deg)}}
+  .thinking.live-run{border-color:rgba(233,166,78,.45);background:rgba(233,166,78,.06)}
+  .thinking.live-run .thinking-head{text-transform:none;letter-spacing:.02em;justify-content:flex-start}
+  .thinking.live-run .thinking-head>span:first-child{flex:none}
+  .thinking.live-run .thinking-head>span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .run-spin{width:10px;height:10px;border-radius:50%;border:1.5px solid rgba(233,166,78,.3);border-top-color:var(--amber);animation:runSpin .7s linear infinite;flex:none}
+  .run-dots{display:inline-flex;gap:3px;margin-left:2px}
+  .run-dots i{width:3px;height:3px;border-radius:50%;background:var(--amber);opacity:.35;animation:dotPulse 1.1s ease-in-out infinite}
+  .run-dots i:nth-child(2){animation-delay:.15s}
+  .run-dots i:nth-child(3){animation-delay:.3s}
   .tool-head{width:100%;display:flex;align-items:center;gap:7px;padding:9px 11px;text-align:left}
   .t-kind{font-family:var(--mono);font-size:9px;letter-spacing:.07em;padding:2.5px 5px;border-radius:5px;background:var(--text);color:var(--screen);flex:none}
   .t-kind.read{background:var(--steel);color:#0B0D10}
@@ -364,11 +383,13 @@
 
   /* composer */
   .composer{position:absolute;left:0;right:0;bottom:0;z-index:9;padding:8px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--screen) 88%,transparent) 26%,var(--screen))}
-  .changed-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;margin-bottom:7px;padding:8px 11px;border-radius:11px;background:var(--card);border:1px solid var(--line-soft);font-size:11.5px;color:var(--text-2)}
+  .changed-bar,.queue-bar{display:flex}
+  .changed-bar[hidden],.queue-bar[hidden]{display:none!important}
+  .changed-bar{justify-content:space-between;align-items:center;gap:8px;width:100%;margin-bottom:7px;padding:8px 11px;border-radius:11px;background:var(--card);border:1px solid var(--line-soft);font-size:11.5px;color:var(--text-2)}
   .changed-bar b{color:var(--text);font-weight:600}
   .changed-bar .plus{color:var(--lime);font-family:var(--mono);font-size:10.5px}
   .changed-bar .minus{color:var(--danger);font-family:var(--mono);font-size:10.5px}
-  .queue-bar{display:flex;align-items:center;gap:7px;width:100%;margin-bottom:7px;padding:8px 11px;border-radius:11px;background:rgba(233,166,78,.07);border:1px dashed rgba(233,166,78,.3);font-size:11.5px;color:var(--text-2)}
+  .queue-bar{align-items:center;gap:7px;width:100%;margin-bottom:7px;padding:8px 11px;border-radius:11px;background:rgba(233,166,78,.07);border:1px dashed rgba(233,166,78,.3);font-size:11.5px;color:var(--text-2)}
   .queue-bar .qn{font-family:var(--mono);font-size:9px;padding:1.5px 5px;border-radius:5px;background:var(--amber);color:#1a1208;font-weight:600;flex:none}
   .queue-bar .qt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .composer-tools{display:flex;gap:6px;margin-bottom:7px;align-items:center}
@@ -404,10 +425,17 @@
   @keyframes slideUp{from{transform:translateY(100%)}to{transform:none}}
   .sheet-panel{width:100%;max-height:82%;overflow:auto;border-radius:23px 23px 0 0;background:var(--card);padding:12px 15px calc(18px + env(safe-area-inset-bottom));border-top:1px solid var(--line);scrollbar-width:none}
   .sheet-panel::-webkit-scrollbar{width:0}
+  .sheet-panel.tall{display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+  .sheet-panel.tall .sheet-body{overflow:auto;flex:1;min-height:0;padding-bottom:8px;scrollbar-width:none}
+  .sheet-panel.tall .sheet-foot{flex:none;padding:8px 0 calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line-soft);background:var(--card)}
+  .sheet-headrow{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .sheet-headrow .sheet-title{margin-bottom:3px}
+  .sheet-search{width:100%;margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--line-soft);background:var(--surface);color:var(--text)}
   .sheet-handle{width:38px;height:4px;border-radius:4px;background:var(--line);margin:0 auto 12px}
   .sheet-title{font-family:var(--serif);font-size:22px;margin-bottom:3px}
   .sheet-sub{font-size:11.5px;color:var(--text-3);margin-bottom:12px}
   .opt{width:100%;text-align:left;padding:11px;border-radius:13px;border:1px solid var(--line-soft);margin-bottom:7px;background:var(--card-2);display:flex;align-items:center;gap:9px}
+  .opt[hidden]{display:none !important}
   .opt.on{border-color:rgba(233,166,78,.45);box-shadow:inset 0 0 0 1px rgba(233,166,78,.2)}
   .opt .oi{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:rgba(255,255,255,.04);color:var(--text-2)}
   .opt .om{flex:1;min-width:0}
@@ -542,7 +570,10 @@
   .kv:last-child{border-bottom:0}
   .kv .k{color:var(--text-3)}
   .kv .v{font-family:var(--mono);font-size:11px;text-align:right;word-break:break-all}
-  .qr{width:148px;aspect-ratio:1;margin:10px auto;border-radius:13px;padding:10px;background:#fff}
+  .qr{width:168px;aspect-ratio:1;margin:10px auto;border-radius:13px;padding:10px;background:#fff}
+  .show-more-btn{display:block;width:100%;margin:4px 0 12px;padding:10px;border-radius:11px;border:1px dashed var(--line);background:var(--card);color:var(--text-2);font-size:12px}
+  .s-mute{font-size:10px;color:var(--text-3);margin-left:6px}
+  .thread .approval{margin:8px 0}
   .qr i{display:block;width:100%;height:100%;border-radius:5px;background:repeating-conic-gradient(#111 0% 25%,#fff 0% 50%) 0 0/11px 11px}
 
   @media (max-width:980px){.stage{grid-template-columns:1fr;padding:24px 14px 36px;gap:24px}.rail{max-width:none}}
@@ -645,13 +676,16 @@
                   <button class="icon-round" type="button" data-toggle-search aria-label="搜索">
                     <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.5"/><path d="m10.4 10.4 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                   </button>
+                  <button class="icon-round" type="button" data-sheet="search" aria-label="全文搜索">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M3 8h7M3 11.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
                   <button class="icon-round" type="button" data-go="new" aria-label="新建会话">
                     <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
                   </button>
                 </div>
               </div>
 
-              <div class="searchbar" id="searchInline" hidden>
+              <div class="searchbar" id="searchInline">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.5"/><path d="m10.4 10.4 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                 <input type="search" id="searchInput" placeholder="搜索会话、仓库、分支…" aria-label="搜索会话">
                 <button class="btn link" type="button" data-clear-search>取消</button>
@@ -663,7 +697,7 @@
                   <span class="mstrip-name" id="mstripName">—</span>
                   <span class="mstrip-sub" id="mstripSub">—</span>
                 </span>
-                <span class="mstrip-stats" id="mstripStats"><span><b>0</b>运行</span><span><b>0</b>待输入</span></span>
+                <span class="mstrip-stats" id="mstripStats"><span><b>0</b>运行</span><span><b>0</b>待审批</span></span>
               </button>
 
               <div class="chips" id="stateChips"></div>
@@ -683,7 +717,7 @@
           <!-- ============ 02 会话详情 ============ -->
           <section class="panel" data-screen="detail">
 <div class="dhead">
-              <button class="back" type="button" data-go="sessions" aria-label="返回">
+              <button class="back" type="button" data-back aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
@@ -751,7 +785,7 @@
           <!-- ============ 03 改动 / Diff ============ -->
           <section class="panel" data-screen="diff">
 <div class="dhead">
-              <button class="back" type="button" data-go="detail" aria-label="返回">
+              <button class="back" type="button" data-back aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
@@ -778,7 +812,7 @@
           <!-- ============ 04 子 Agent ============ -->
           <section class="panel" data-screen="subagents">
 <div class="dhead">
-              <button class="back" type="button" data-go="detail" aria-label="返回">
+              <button class="back" type="button" data-back aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
@@ -829,7 +863,7 @@
           <!-- ============ 07 仓库 ============ -->
           <section class="panel" data-screen="repo">
 <div class="dhead">
-              <button class="back" type="button" data-go="sessions" aria-label="返回">
+              <button class="back" type="button" data-back id="repoBack" aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
@@ -870,14 +904,14 @@
 
               <div class="group-label">Cursor IDE</div>
               <div class="list">
-                <div class="row"><span class="row-main"><span class="row-title">注入后自动提交</span><span class="row-sub">手机写入 composer 后自动按回车（默认关，建议本机确认）</span></span><label class="switch"><input type="checkbox" id="prefAutoSubmit"><i></i></label></div>
+                <div class="row"><span class="row-main"><span class="row-title">发送后自动提交</span><span class="row-sub">手机点发送后，写入 IDE 并回车，与桌面发送一致</span></span><label class="switch"><input type="checkbox" id="prefAutoSubmit" checked><i></i></label></div>
               </div>
 
               <div class="group-label">通知</div>
               <div class="list">
-                <div class="row"><span class="row-main"><span class="row-title">审批推送</span><span class="row-sub">有待审批时推送提醒</span></span><label class="switch"><input type="checkbox" id="prefPush" checked><i></i></label></div>
-                <div class="row"><span class="row-main"><span class="row-title">仅 Wi-Fi</span><span class="row-sub">移动网络下不同步</span></span><label class="switch"><input type="checkbox" id="prefWifi"><i></i></label></div>
-                <div class="row"><span class="row-main"><span class="row-title">端到端加密</span><span class="row-sub">Tunnel 通道</span></span><label class="switch"><input type="checkbox" id="prefE2e" checked><i></i></label></div>
+                <div class="row"><span class="row-main"><span class="row-title">审批推送</span><span class="row-sub">有待审批时弹出系统通知</span></span><label class="switch"><input type="checkbox" id="prefPush" checked><i></i></label></div>
+                <div class="row"><span class="row-main"><span class="row-title">仅 Wi-Fi</span><span class="row-sub">非 Wi-Fi 时暂停同步并提示</span></span><label class="switch"><input type="checkbox" id="prefWifi"><i></i></label></div>
+                <div class="row"><span class="row-main"><span class="row-title">传输加密</span><span class="row-sub" id="prefE2eSub">公网走 HTTPS；局域网为 HTTP</span></span><label class="switch"><input type="checkbox" id="prefE2e" checked disabled><i></i></label></div>
               </div>
 
               <div class="group-label" id="settingsPair">连接与配对</div>
@@ -910,14 +944,14 @@
           <!-- ============ 09 终端 ============ -->
           <section class="panel" data-screen="terminal">
 <div class="dhead">
-              <button class="back" type="button" data-go="detail" aria-label="返回">
+              <button class="back" type="button" data-back aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
                 <div class="dh-name">终端</div>
                 <div class="dh-meta" id="termMeta"><span>只读</span></div>
               </div>
-              <button class="back" type="button" id="termFollowBtn" aria-label="自动跟随">
+              <button class="back on" type="button" id="termFollowBtn" aria-label="自动跟随">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 4v16M6 14l6 6 6-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
             </div>
@@ -930,7 +964,7 @@
           <!-- ============ 10 新建会话 ============ -->
           <section class="panel" data-screen="new">
 <div class="dhead">
-              <button class="back" type="button" data-go="sessions" aria-label="返回">
+              <button class="back" type="button" data-back aria-label="返回">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.2 5 8l4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="dh-title">
@@ -978,31 +1012,24 @@
 
           <!-- model -->
           <div class="sheet" id="sheet-model">
-            <div class="sheet-panel">
+            <div class="sheet-panel tall">
               <div class="sheet-handle"></div>
-              <div class="sheet-title">模型与参数</div>
-              <div class="sheet-sub">以本机 Cursor 暴露的能力为准</div>
-              <button class="opt on" data-set-model="composer-2.5"><span class="om"><b>composer-2.5</b><span>默认编码模型</span></span><span class="oc">当前</span></button>
-              <button class="opt" data-set-model="grok-4.7-high"><span class="om"><b>grok-4.7-high</b><span>长上下文</span></span></button>
-              <button class="opt" data-set-model="claude-sonnet-4.5"><span class="om"><b>claude-sonnet-4.5</b><span>Cursor 侧 Claude</span></span></button>
-
-              <div style="border-top:1px solid var(--line-soft);margin-top:4px;padding-top:4px">
-                <div class="kv"><span class="k">Fast</span><label class="switch"><input type="checkbox" checked><i></i></label></div>
-                <div class="kv"><span class="k">MAX Mode</span><label class="switch"><input type="checkbox"><i></i></label></div>
-                <div class="kv" style="display:block">
-                  <div style="display:flex;justify-content:space-between;align-items:center"><span class="k">思考强度</span></div>
-                  <div class="segctl" style="margin-top:7px;width:100%;display:flex" data-pickgroup>
-                    <button style="flex:1">Low</button><button class="on" style="flex:1">Med</button><button style="flex:1">High</button><button style="flex:1">Max</button>
-                  </div>
+              <div class="sheet-headrow">
+                <div>
+                  <div class="sheet-title">模型与参数</div>
+                  <div class="sheet-sub">与本机 Claude Code / Cursor 选择器一致</div>
                 </div>
-                <div class="kv" style="display:block">
-                  <div style="display:flex;justify-content:space-between;align-items:center"><span class="k">上下文</span></div>
-                  <div class="segctl" style="margin-top:7px;width:100%;display:flex" data-pickgroup>
-                    <button style="flex:1">200K</button><button class="on" style="flex:1">300K</button><button style="flex:1">1M</button>
-                  </div>
-                </div>
+                <button class="btn ghost sm" type="button" data-close-sheet>关闭</button>
               </div>
-              <button class="btn primary block" data-close-sheet data-toast="已应用到本机会话" style="margin-top:8px">应用到本机会话</button>
+              <input class="sheet-search" type="search" id="modelSearch" placeholder="搜索模型" autocomplete="off">
+              <div class="sheet-body" id="modelOptList">
+                <div class="note">正在读取本机可用模型…</div>
+              </div>
+              <div class="sheet-foot">
+                <div class="note" id="modelPickNote">点一项即选中。Fast、Context、Effort 与 IDE 当前选择一致。</div>
+                <div id="modelParamList"></div>
+                <button class="btn primary block" type="button" id="modelApplyBtn" style="margin-top:8px">应用到本机会话</button>
+              </div>
             </div>
           </div>
 
@@ -1012,17 +1039,7 @@
               <div class="sheet-handle"></div>
               <div class="sheet-title">上下文用量</div>
               <div class="sheet-sub">估算值 · 由 transcript token 推算</div>
-              <div style="display:flex;align-items:center;gap:14px;margin:6px 0 12px">
-                <div class="ring" style="width:64px;height:64px">
-                  <svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--ring-track)" stroke-width="5"/><circle cx="32" cy="32" r="26" fill="none" stroke="var(--ring-fill)" stroke-width="5" stroke-dasharray="163.4" stroke-dashoffset="57" stroke-linecap="round"/></svg>
-                  <span style="font-size:14px">65%</span>
-                </div>
-                <div style="flex:1">
-                  <div class="kv"><span class="k">已用</span><span class="v">195K / 300K</span></div>
-                  <div class="kv"><span class="k">系统与工具</span><span class="v">42K</span></div>
-                  <div class="kv"><span class="k">对话</span><span class="v">153K</span></div>
-                </div>
-              </div>
+              <div id="usageBody"><div class="note">正在读取用量…</div></div>
               <div class="note"><b>压缩提示：</b>接近上限时 Agent 会自动压缩上下文，历史消息仍可查看，但不再全部参与推理。</div>
               <div class="note" style="border-style:solid;border-color:rgba(143,166,196,.3)"><b>标注"估算"</b>是因为 transcript 不含精确计费 token；切换模型后该值会重置。</div>
               <button class="btn ghost block" data-close-sheet>关闭</button>
@@ -1036,12 +1053,12 @@
               <div class="sheet-title">会话操作</div>
               <div class="sheet-sub" id="moreSub">—</div>
               <button class="opt" data-sheet="rename"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20h4L20 8l-4-4L4 16v4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="om"><b>重命名</b><span>只改手机端显示名</span></span></button>
-              <button class="opt" data-toast="已在桌面打开（cursor://）"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="12" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M8 20h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="om"><b>在桌面打开</b><span>深链唤起本机 Cursor</span></span></button>
+              <button class="opt" type="button" id="moreOpenDesktop"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="12" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M8 20h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="om"><b>在桌面打开</b><span>复制会话 ID，到电脑 Cursor 打开</span></span></button>
               <button class="opt" data-go="diff" data-close-sheet><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3v18M18 3v18M6 8h12M6 16h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="om"><b>改动的文件</b><span id="moreDiffCount">—</span></span></button>
               <button class="opt" data-go="subagents" data-close-sheet><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5"/><circle cx="16" cy="16" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M11 8h3a2 2 0 0 1 2 2v3" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="om"><b>子 Agent</b><span id="moreSubCount">—</span></span></button>
               <button class="opt" data-sheet="searchsession"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6" stroke="currentColor" stroke-width="1.5"/><path d="m15.5 15.5 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="om"><b>搜索本会话</b><span>在消息与工具输出中查找</span></span></button>
-              <button class="opt" data-toast="已复制摘要"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="8" y="8" width="11" height="11" rx="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 15.5A2 2 0 0 1 5 14V6a2 2 0 0 1 2-2h8" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="om"><b>复制摘要</b><span>标题 · 仓库 · 最后活动</span></span></button>
-              <button class="opt" data-confirm="归档后将从列表隐藏，可在筛选里找回。"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="4" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="om"><b>归档</b></span></button>
+              <button class="opt" type="button" id="moreCopySummary"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="8" y="8" width="11" height="11" rx="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 15.5A2 2 0 0 1 5 14V6a2 2 0 0 1 2-2h8" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="om"><b>复制摘要</b><span>标题 · 仓库 · 最后活动</span></span></button>
+              <button class="opt" type="button" id="moreArchive"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="4" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="om"><b>归档</b></span></button>
               <button class="btn ghost block" data-close-sheet style="margin-top:6px">关闭</button>
             </div>
           </div>
@@ -1107,10 +1124,10 @@
               <div class="sheet-handle"></div>
               <div class="sheet-title">添加内容</div>
               <div class="sheet-sub">@ 文件 · 图片 · 粘贴长文本</div>
-              <button class="opt" data-add-attach="file"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="om"><b>@ 引用文件</b><span>从当前仓库选择</span></span><span class="oc">P2</span></button>
-              <button class="opt" data-add-attach="image"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2.4" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="10" r="1.6" stroke="currentColor" stroke-width="1.4"/><path d="m4 17 5-4 4 3 3-2 4 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="om"><b>图片 / 截图</b><span>相册或拍照</span></span><span class="oc">P2</span></button>
-              <button class="opt" data-add-attach="text"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 6h14M5 11h14M5 16h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span class="om"><b>粘贴长文本</b><span>超过 8 行自动折叠</span></span></button>
-              <div class="note" style="margin-top:8px"><b>@ 文件与图片依赖新增接口</b>（`/api/sessions/:id/file`、`/api/uploads`）；未上线前点击后仍会生成附件占位，明确表示"待上传"。</div>
+              <button class="opt" data-add-attach="file"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="om"><b>@ 引用文件</b><span>从当前仓库选择</span></span></button>
+              <button class="opt" data-add-attach="image"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2.4" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="10" r="1.6" stroke="currentColor" stroke-width="1.4"/><path d="m4 17 5-4 4 3 3-2 4 3" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="om"><b>图片 / 截图</b><span>相册或拍照</span></span></button>
+              <button class="opt" data-add-attach="text"><span class="oi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 6h14M5 11h14M5 16h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span class="om"><b>选择文本文件</b><span>上传后写入输入框引用</span></span></button>
+              <div class="note" style="margin-top:8px">文件引用会插入当前输入框；图片和文本会先上传到本机，再随消息一起发送。</div>
               <button class="btn ghost block" data-close-sheet>关闭</button>
             </div>
           </div>
@@ -1129,17 +1146,20 @@
 
           <!-- slash -->
           <div class="sheet" id="sheet-slash">
-            <div class="sheet-panel">
+            <div class="sheet-panel tall">
               <div class="sheet-handle"></div>
-              <div class="sheet-title">斜杠命令</div>
-              <div class="sheet-sub">作为文本前缀下发，由 Agent 解释</div>
-              <button class="opt" data-close-sheet data-toast="已填入 /plan"><span class="om"><b>/plan</b><span>先出方案，不改文件</span></span></button>
-              <button class="opt" data-close-sheet data-toast="已填入 /review"><span class="om"><b>/review</b><span>审查当前改动</span></span></button>
-              <button class="opt" data-close-sheet data-toast="已填入 /test"><span class="om"><b>/test</b><span>跑相关测试并修复</span></span></button>
-              <button class="opt" data-close-sheet data-toast="已填入 /commit"><span class="om"><b>/commit</b><span>生成提交信息（走审批）</span></span></button>
-              <button class="opt" data-close-sheet data-toast="已填入 /explain"><span class="om"><b>/explain</b><span>解释选中文件或报错</span></span></button>
-              <div class="note" style="margin-top:8px"><b>非原生命令。</b>Tether 不做命令解析，只把文本发给 Agent；语义由 Agent 自行理解。</div>
-              <button class="btn ghost block" data-close-sheet>关闭</button>
+              <div class="sheet-headrow">
+                <div>
+                  <div class="sheet-title">命令与 Skill</div>
+                  <div class="sheet-sub" id="slashSheetSub">读取本机 Claude / Cursor 的原生命令与 skill</div>
+                </div>
+                <button class="btn ghost sm" type="button" data-close-sheet>关闭</button>
+              </div>
+              <input class="sheet-search" type="search" id="slashSearch" placeholder="搜索命令或 skill" autocomplete="off">
+              <div class="sheet-body" id="slashSheetList"><div class="note">正在读取本机命令…</div></div>
+              <div class="sheet-foot">
+                <div class="note">点一项会填入输入框，当前选中的命令会标出来。</div>
+              </div>
             </div>
           </div>
 
@@ -1150,11 +1170,11 @@
               <div class="sheet-title">搜索</div>
               <div class="searchbar on" style="margin-bottom:10px">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.5"/><path d="m10.4 10.4 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                <input type="search" placeholder="标题 / 仓库 / 分支 / 最后消息" aria-label="全局搜索">
+                <input type="search" placeholder="标题 / 消息内容" aria-label="全局搜索">
               </div>
               <div class="group-label" style="margin-top:2px">结果</div>
               <div id="searchSheetList"></div>
-              <div class="note"><b>搜索范围：</b>会话标题、仓库、分支、最后一条消息；不做全文检索（成本高，且 transcript 可能很大）。</div>
+              <div class="note"><b>搜索范围：</b>近 14 天会话的标题和消息内容。</div>
               <button class="btn ghost block" data-close-sheet>关闭</button>
             </div>
           </div>
@@ -1247,7 +1267,7 @@
               <div class="kv"><span class="k">上次连接</span><span class="v" id="pairLastSeen">—</span></div>
               <div class="ap-actions">
                 <button class="btn ghost sm" type="button" id="pairCopy">复制链接</button>
-                <button class="btn danger-ghost sm" data-confirm="解绑这台机器？">解绑</button>
+                <button class="btn danger-ghost sm" type="button" id="pairUnbind">解绑</button>
               </div>
               <button class="btn ghost block" data-close-sheet style="margin-top:8px">关闭</button>
             </div>
@@ -1261,7 +1281,7 @@
               <div class="sheet-sub" id="sessmenuSub">—</div>
               <button class="opt" type="button" id="sessmenuCopyId"><span class="om"><b>复制会话 ID</b><span>供排障与派发登记</span></span></button>
               <button class="opt" data-sheet="rename"><span class="om"><b>重命名</b><span>只改手机端显示</span></span></button>
-              <button class="opt" data-close-sheet data-toast="已复制摘要"><span class="om"><b>分享摘要</b><span>标题 · 仓库 · 最后活动</span></span></button>
+              <button class="opt" type="button" id="sessmenuShare"><span class="om"><b>分享摘要</b><span>标题 · 仓库 · 最后活动</span></span></button>
               <button class="opt" type="button" id="sessmenuMute"><span class="om"><b>静音通知</b></span></button>
               <button class="btn ghost block" data-close-sheet style="margin-top:6px">关闭</button>
             </div>

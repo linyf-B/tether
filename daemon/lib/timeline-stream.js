@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { findSessionFile } from './sessions.js';
-import { parseLines, markLastThinkingStreaming } from './timeline.js';
+import { parseLines, markLastThinkingStreaming, enrichAnonymousMcp } from './timeline.js';
 import { listLiveClaudeSessions } from './pipe-send.js';
 import { listPending } from './approvals.js';
+import { approvalBelongsToSession } from './session-keys.js';
 import { readAcpMessages, acpStoreFingerprint } from './cursor-acp-sqlite.js';
-import { deriveCursorTranscriptState } from './cursor-store.js';
+import { deriveCursorTranscriptState, extractCursorUuid } from './cursor-store.js';
+import { readComposerIncrement, loadComposerSnapshot } from './cursor-composer.js';
 
 const pushedUuids = new Map();
 const pushedTextLen = new Map();
@@ -69,6 +71,15 @@ function filterNewItems(sessionId, items) {
       out.push(item);
       continue;
     }
+    if (item.kind === 'tool') {
+      const key = `${sessionId}:${id}:tool`;
+      const sig = `${item.stat || ''}|${item.body || ''}|${item.isError ? 1 : 0}`;
+      if (set?.has(id) && pushedTextLen.get(key) === sig) continue;
+      pushedTextLen.set(key, sig);
+      trackUuid(sessionId, id);
+      out.push(item);
+      continue;
+    }
     if (set?.has(id)) continue;
     trackUuid(sessionId, id);
     out.push(item);
@@ -98,7 +109,7 @@ function completeLines(chunk, carry = '') {
 }
 
 export async function deriveSessionState(sessionId, tool) {
-  const wait = listPending().some((p) => p.sessionId === sessionId);
+  const wait = listPending().some((p) => approvalBelongsToSession(p, sessionId));
   if (wait) return 'wait';
   if (tool === 'claude') {
     const live = (await listLiveClaudeSessions()).find((s) => s.sessionId === sessionId && s.alive);
@@ -108,7 +119,12 @@ export async function deriveSessionState(sessionId, tool) {
   if (tool === 'cursor') {
     const found = findSessionFile(sessionId);
     if (!found?.filePath) return 'done';
-    return deriveCursorTranscriptState(found.filePath);
+    const fileState = await deriveCursorTranscriptState(found.filePath);
+    const snap = await loadComposerSnapshot(extractCursorUuid(sessionId));
+    if (snap?.state === 'running') return 'running';
+    if (snap?.state === 'idle') return 'idle';
+    if (!snap && fileState !== 'running') return 'running';
+    return fileState;
   }
   const found = findSessionFile(sessionId);
   if (!found || !found.filePath) return 'done';
@@ -159,6 +175,40 @@ export async function readIncrement(sessionId, cursor, { limit = 200 } = {}) {
       sessionId,
       tool: found.tool,
       live: false,
+      state,
+      items: [],
+      nextCursor: '',
+      reset: false,
+      truncated: false,
+    };
+  }
+
+  if (found.tool === 'cursor' && (found.filePath || found.composerOnly)) {
+    const liveComposer = await readComposerIncrement(sessionId, cursor, { limit });
+    if (liveComposer) {
+      const state = await deriveSessionState(sessionId, found.tool);
+      const items = liveComposer.items || [];
+      if (found.filePath) await enrichAnonymousMcp(items, found.filePath);
+      markLastThinkingStreaming(items, state, { onlyLastInSlice: true });
+      return {
+        sessionId,
+        tool: found.tool,
+        live: state === 'running' || state === 'wait' || liveComposer.live,
+        state,
+        items,
+        nextCursor: liveComposer.nextCursor,
+        reset: liveComposer.reset,
+        truncated: liveComposer.truncated,
+      };
+    }
+  }
+
+  if (!found.filePath) {
+    const state = await deriveSessionState(sessionId, found.tool);
+    return {
+      sessionId,
+      tool: found.tool,
+      live: state === 'running' || state === 'wait',
       state,
       items: [],
       nextCursor: '',
@@ -271,10 +321,12 @@ function ensureSessionWatchHub(sessionId, filePath) {
     filePath,
     lastCursor: '',
     lastState: null,
+    firing: false,
   };
 
   const fire = async () => {
-    if (!hub.listeners.size) return;
+    if (!hub.listeners.size || hub.firing) return;
+    hub.firing = true;
     try {
       const inc = await readIncrement(sessionId, hub.lastCursor, { limit: 200 });
       hub.lastCursor = inc.nextCursor;
@@ -294,6 +346,7 @@ function ensureSessionWatchHub(sessionId, filePath) {
         try { fn(inc); } catch { /* */ }
       }
     } catch { /* */ }
+    finally { hub.firing = false; }
   };
 
   const scheduleFire = () => {
@@ -315,7 +368,7 @@ function ensureSessionWatchHub(sessionId, filePath) {
 
   hub.poll = setInterval(() => {
     if (hub.listeners.size) fire();
-  }, 3000);
+  }, 350);
 
   watchers.set(sessionId, hub);
   return hub;

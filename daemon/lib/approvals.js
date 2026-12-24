@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { tetherDataDir } from './paths.js';
+import { canonicalSessionId } from './session-keys.js';
 
 function ensureDir() {
   const d = tetherDataDir();
@@ -68,6 +69,43 @@ export function listPending() {
   return data.pending;
 }
 
+export function syncIdeApprovals(items) {
+  const data = load();
+  const now = Date.now();
+  const incoming = new Map((items || []).map((item) => [item.id, item]));
+  data.pending = data.pending.filter((p) => {
+    if (!p.expiresAt || p.expiresAt > now) {
+      if (p.origin === 'Cursor IDE' && !incoming.has(p.id)) return false;
+      return true;
+    }
+    return false;
+  });
+  const have = new Set(data.pending.map((p) => p.id));
+  for (const item of incoming.values()) {
+    if (have.has(item.id)) {
+      const cur = data.pending.find((p) => p.id === item.id);
+      if (cur && item.command && cur.command !== item.command) cur.command = item.command;
+      continue;
+    }
+    data.pending.unshift({
+      id: item.id,
+      sessionId: item.sessionId || null,
+      tool: item.tool || 'cursor',
+      title: item.title || '需确认的操作',
+      command: item.command || '',
+      risk: item.risk || 'mid',
+      note: item.note || '',
+      origin: 'Cursor IDE',
+      ide: true,
+      createdAt: now,
+      expiresAt: now + 30 * 60 * 1000,
+      status: 'pending',
+    });
+  }
+  save(data);
+  return data.pending;
+}
+
 export function createApproval({
   sessionId,
   tool = 'claude',
@@ -78,6 +116,7 @@ export function createApproval({
   origin = '',
   timeoutMs = 30 * 60 * 1000,
 }) {
+  if (sessionId) sessionId = canonicalSessionId(sessionId);
   if (matchAlways(command)) {
     return { id: null, auto: true, decision: 'allow' };
   }

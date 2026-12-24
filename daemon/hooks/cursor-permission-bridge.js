@@ -29,7 +29,7 @@ const PORT = Number(
 );
 const TOKEN = process.env.TETHER_TOKEN || FILE_ENV.TETHER_TOKEN || process.env.PHONE_BRIDGE_TOKEN || '';
 const TIMEOUT_MS = Number(process.env.TETHER_APPROVAL_TIMEOUT_MS || FILE_ENV.TETHER_APPROVAL_TIMEOUT_MS || 30 * 60 * 1000);
-const MODE = String(process.env.TETHER_CURSOR_APPROVE_MODE || FILE_ENV.TETHER_CURSOR_APPROVE_MODE || 'risk').toLowerCase(); // risk|all|off
+const MODE = String(process.env.TETHER_CURSOR_APPROVE_MODE || FILE_ENV.TETHER_CURSOR_APPROVE_MODE || 'all').toLowerCase(); // risk|all|off
 const DENY_IF_DOWN = process.env.TETHER_DENY_IF_DOWN === '1' || FILE_ENV.TETHER_DENY_IF_DOWN === '1';
 
 function readStdin() {
@@ -120,9 +120,9 @@ function resolveCursorSessionId(payload) {
       if (hit) key = hit;
     }
     const fp = path.join(projects, key, `${conv}.jsonl`);
-    if (fs.existsSync(fp)) return `cursor:${key}:${conv}`;
+    if (fs.existsSync(fp)) return `cursor:${conv}`;
   } catch { /* */ }
-  return `cursor:${key}:${conv}`;
+  return `cursor:${conv}`;
 }
 
 function pickCommand(payload) {

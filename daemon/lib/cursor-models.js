@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -56,23 +56,83 @@ function parseListModelsOutput(out) {
 /** @type {{ models: object[], at: number } | null} */
 let cache = null;
 const CACHE_MS = 5 * 60 * 1000;
+let refreshing = false;
+
+function cacheFile() {
+  return path.join(os.homedir(), '.tether', 'cursor-models.json');
+}
+
+function readDiskCache() {
+  try {
+    const j = JSON.parse(fs.readFileSync(cacheFile(), 'utf8'));
+    if (Array.isArray(j?.models) && j.models.length) return { models: j.models, at: Number(j.at) || 0 };
+  } catch { /* */ }
+  return null;
+}
+
+function writeDiskCache(next) {
+  try {
+    fs.mkdirSync(path.dirname(cacheFile()), { recursive: true });
+    fs.writeFileSync(cacheFile(), JSON.stringify(next), 'utf8');
+  } catch { /* */ }
+}
+
+function fetchModelsNow() {
+  const bin = findAgentBin();
+  return new Promise((resolve) => {
+    const child = spawn(bin, ['--list-models'], {
+      windowsHide: true,
+      shell: process.platform === 'win32',
+    });
+    let out = '';
+    let settled = false;
+    const finish = (models) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(models);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* */ }
+      finish(cache?.models || FALLBACK);
+    }, 12000);
+    child.stdout?.on('data', (chunk) => { out += chunk; });
+    child.stderr?.on('data', (chunk) => { out += chunk; });
+    child.on('error', () => finish(cache?.models || FALLBACK));
+    child.on('close', (status) => {
+      if (status) return finish(cache?.models || FALLBACK);
+      const models = parseListModelsOutput(out);
+      finish(models.length ? models : FALLBACK);
+    });
+  });
+}
+
+function refreshInBackground() {
+  if (refreshing) return;
+  refreshing = true;
+  fetchModelsNow()
+    .then((models) => {
+      cache = { models, at: Date.now() };
+      writeDiskCache(cache);
+    })
+    .catch(() => {})
+    .finally(() => { refreshing = false; });
+}
+
+export function warmupCursorModels() {
+  const disk = readDiskCache();
+  if (disk) cache = disk;
+  setTimeout(() => refreshInBackground(), 2500);
+}
 
 export function listCursorModels() {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.models;
-  const bin = findAgentBin();
-  const r = spawnSync(bin, ['--list-models'], {
-    timeout: 12000,
-    windowsHide: true,
-    shell: process.platform === 'win32',
-    encoding: 'utf8',
-  });
-  if (r.error || (r.status != null && r.status !== 0)) {
-    cache = { models: FALLBACK, at: Date.now() };
-    return FALLBACK;
+  const disk = cache || readDiskCache();
+  if (disk?.models?.length) {
+    cache = disk;
+    if (Date.now() - disk.at >= CACHE_MS) refreshInBackground();
+    return disk.models;
   }
-  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
-  const models = parseListModelsOutput(out);
-  const result = models.length ? models : FALLBACK;
-  cache = { models: result, at: Date.now() };
-  return result;
+  refreshInBackground();
+  return cache?.models || FALLBACK;
 }

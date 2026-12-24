@@ -27,9 +27,9 @@ fs.mkdirSync(path.dirname(hookEnvFile), { recursive: true });
 fs.writeFileSync(hookEnvFile, JSON.stringify({
   TETHER_TOKEN: token,
   TETHER_PORT: port,
-  TETHER_CURSOR_APPROVE_MODE: hookEnv.TETHER_CURSOR_APPROVE_MODE || process.env.TETHER_CURSOR_APPROVE_MODE || 'risk',
+  TETHER_CURSOR_APPROVE_MODE: hookEnv.TETHER_CURSOR_APPROVE_MODE || process.env.TETHER_CURSOR_APPROVE_MODE || 'all',
 }, null, 2), 'utf8');
-const approveMode = process.env.TETHER_CURSOR_APPROVE_MODE || 'risk';
+const approveMode = process.env.TETHER_CURSOR_APPROVE_MODE || hookEnv.TETHER_CURSOR_APPROVE_MODE || 'all';
 
 /** Windows：PowerShell CreateNoWindow 跑 bridge，避免 node 黑框挂在任务栏 */
 function hookCommand(bridgeJs) {

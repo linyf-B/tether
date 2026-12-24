@@ -110,7 +110,7 @@ Tether 的主路径是：**手机 App 或浏览器 ↔ 本机 Daemon ↔ Cursor 
 
 装好后，左侧会出现 **Tether**。打开 Cursor 后，插件会自动启动本机服务。
 
-也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.3.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
+也可以从 [GitHub Releases](https://github.com/linyf-B/tether/releases/latest) 下载 `tether-0.7.4.vsix`，在扩展视图右上角 `…` 里选择 **Install from VSIX...** 安装。
 
 <p align="center">
   <img src="docs/images/cursor-pair.png" alt="在 Cursor 扩展里搜索 Tether，并打开配对页" width="720" />
@@ -244,6 +244,7 @@ node daemon/scripts/package-vsix.mjs
 | [审批说明](daemon/hooks/APPROVALS.md) | Claude / Cursor 审批钩子 |
 | [插件说明](extension/README.md) | 插件安装、设置和系统要求 |
 | [API 说明](daemon/API-V2.md) | 本机服务接口 |
+| [手机控制台修复记录](docs/FIX-phone-console.md) | 问题清单、改动原因和复测结果 |
 | [智能机器人](wxbridge/README.md) | 企业微信里和 Cursor Agent 对话 |
 
 ## 许可证

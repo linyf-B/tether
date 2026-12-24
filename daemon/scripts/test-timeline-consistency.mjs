@@ -40,6 +40,8 @@ ok('MCP cmd 非 JSON', toolItem && !String(toolItem.cmd || '').includes('{"names
 
 const t0uRaw = '<timestamp>Thursday, Dec 17, 2026, 10:21 AM (UTC+8)</timestamp>\n<message_address>t0u</message_address>\n<user_query>\n今天天气如何\n</user_query>';
 ok('extractUserQuery 无 t0u', extractUserQuery(t0uRaw) === '今天天气如何', { got: extractUserQuery(t0uRaw) });
+const sysRaw = '<available_subagent_types>\nAvailable subagent_types and a quick description\n</available_subagent_types>';
+ok('系统说明不当用户话术', extractUserQuery(sysRaw) === '', { got: extractUserQuery(sysRaw) });
 const imgTitle = '[Image] [Image] The following images were provided by the user and saved to disk';
 ok('图片占位不作标题', cursorTitleFromPrompt(imgTitle) == null);
 

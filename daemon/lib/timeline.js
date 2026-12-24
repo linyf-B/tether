@@ -1,11 +1,14 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {
   findSessionFile, resolveAcpTimelineMeta, isCursorIdeInjectSession,
 } from './sessions.js';
 import { loadDispatched } from './dispatch-registry.js';
 import { listLiveClaudeSessions } from './pipe-send.js';
 import { listPending } from './approvals.js';
+import { approvalBelongsToSession } from './session-keys.js';
+import { getMeta } from './session-meta.js';
 import { parseCursorSessionId, resolveCursorWorkspace } from './cursor-send.js';
 import { readAcpMessages } from './cursor-acp-sqlite.js';
 import {
@@ -15,7 +18,118 @@ import {
   resolveCursorStorage,
   extractUserQuery,
   deriveCursorTranscriptState,
+  getAcpMetaForSession,
 } from './cursor-store.js';
+import { loadComposerSnapshot } from './cursor-composer.js';
+
+async function readJsonlTail(filePath, maxBytes = 1_500_000) {
+  if (!filePath) return [];
+  try {
+    const st = await fsp.stat(filePath);
+    const start = Math.max(0, st.size - maxBytes);
+    const fh = await fsp.open(filePath, 'r');
+    const buf = Buffer.alloc(st.size - start);
+    await fh.read(buf, 0, buf.length, start);
+    await fh.close();
+    const lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift();
+    return lines.filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function dynamicCallsFromLines(lines) {
+  const calls = [];
+  for (const line of lines) {
+    let parsed;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    const content = parsed?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if (part?.type !== 'tool_use' || part.name !== 'CallDynamicTool') continue;
+      const input = part.input && typeof part.input === 'object' ? part.input : {};
+      if (!input.toolName) continue;
+      calls.push(input);
+    }
+  }
+  return calls;
+}
+
+const cursorTitleCache = new Map();
+
+async function resolveCursorTimelineTitle(sessionId, currentTitle, fallbackTitle) {
+  const cached = cursorTitleCache.get(sessionId);
+  if (cached && Date.now() - cached.at < 8000 && !isSessionIdTitle(cached.title, sessionId)) return cached.title;
+  if (fallbackTitle && !isSessionIdTitle(fallbackTitle, sessionId)) return fallbackTitle;
+  try {
+    const acp = await getAcpMetaForSession(sessionId);
+    const picked = acp?.titleFull || acp?.title;
+    if (picked && !isSessionIdTitle(picked, sessionId)) {
+      cursorTitleCache.set(sessionId, { at: Date.now(), title: picked });
+      return picked;
+    }
+  } catch { /* */ }
+  if (currentTitle && !isSessionIdTitle(currentTitle, sessionId)) return currentTitle;
+  return currentTitle;
+}
+
+function isSessionIdTitle(title, sessionId) {
+  const text = String(title || '').trim();
+  if (!text) return true;
+  if (text === String(sessionId || '')) return true;
+  const uuid = extractCursorUuid(sessionId);
+  return Boolean(uuid && (text === uuid || text === `cursor:${uuid}`));
+}
+
+function isAnonymousMcp(item) {
+  if (item?.kind !== 'tool') return false;
+  const name = String(item.name || '');
+  const cmd = String(item.cmd || '');
+  return name === 'mcp--' || name === 'mcp-' || cmd === 'MCP 调用' || cmd === 'mcp--';
+}
+
+function isDynamicToolItem(item) {
+  if (item?.kind !== 'tool') return false;
+  const name = String(item.name || '');
+  return isAnonymousMcp(item) || name === 'CallDynamicTool' || name.startsWith('mcp-');
+}
+
+export async function enrichAnonymousMcp(items, filePath) {
+  if (!Array.isArray(items) || !items.some(isAnonymousMcp)) return items;
+  const calls = dynamicCallsFromLines(await readJsonlTail(filePath));
+  const slots = items.filter(isDynamicToolItem);
+  if (!calls.length || !slots.length) return items;
+  const n = Math.min(calls.length, slots.length);
+  const slotTail = slots.slice(-n);
+  const callTail = calls.slice(-n);
+  const agrees = slotTail.every((item, index) => {
+    if (isAnonymousMcp(item)) return true;
+    const toolName = String(callTail[index]?.toolName || '');
+    return String(item.cmd || '').includes(toolName) || String(item.name || '').includes(toolName);
+  });
+  if (!agrees) return items;
+  slotTail.forEach((item, index) => {
+    if (!isAnonymousMcp(item)) return;
+    const call = callTail[index];
+    const args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+    item.cmd = String(call.toolName);
+    item.name = String(call.toolName);
+    item.toolKind = 'tool';
+    if (!item.body) {
+      try {
+        const argText = Object.keys(args).length ? JSON.stringify(args, null, 2) : '';
+        item.body = [call.toolName, argText].filter(Boolean).join('\n').slice(0, 4000);
+      } catch { /* */ }
+    }
+  });
+  return items;
+}
+
+function cursorStableId(kind, line, part) {
+  const h = crypto.createHash('sha1').update(String(line)).digest('hex').slice(0, 16);
+  return `${kind}:${h}:${part}`;
+}
 
 function extractText(content) {
   if (typeof content === 'string') return content;
@@ -25,6 +139,22 @@ function extractText(content) {
     if (c?.type === 'text') return c.text || '';
     return '';
   }).join('');
+}
+
+/** Claude 把手机经 messaging 管道送来的话记成 isMeta peer，IDE 默认不画用户气泡。 */
+export function claudeVisibleUserText(entry) {
+  if (!entry) return '';
+  if (entry.type === 'attachment' && entry.attachment?.type === 'queued_command') {
+    return String(entry.attachment.prompt || '').trim();
+  }
+  if (entry.type !== 'user') return '';
+  const text = extractText(entry.message?.content).trim();
+  if (!text) return '';
+  if (!entry.isMeta) return text.startsWith('<') ? '' : text;
+  const peer = entry.origin?.kind === 'peer' || text.startsWith('Another Claude session sent a message');
+  if (!peer) return '';
+  const matched = text.match(/Another Claude session sent a message(?: while you were working)?:\s*([\s\S]*?)\n\nThis came from another Claude session/);
+  return String(matched?.[1] || '').trim();
 }
 
 function stripCursor(text) {
@@ -68,14 +198,22 @@ function toolKind(name, input = {}) {
   if (n.includes('websearch') || n.includes('semanticsearch') || n === 'search') return 'search';
   if (n.includes('bash') || n.includes('shell') || n === 'task') return 'bash';
   if (n.includes('read') || n.includes('grep') || n.includes('glob') || n.includes('readlints')) return 'read';
-  if (n.includes('edit') || n.includes('write') || n.includes('apply') || n.includes('strreplace')) return 'edit';
+  if (
+    n === 'write' || n === 'edit' || n === 'delete' || n === 'multiedit'
+    || n.includes('strreplace') || n.includes('editnotebook') || n.includes('notebookedit')
+    || n.includes('applypatch') || n.includes('apply_patch')
+  ) return 'edit';
   if (input?.namespace) return 'tool';
   return 'tool';
 }
 
 function toolCmd(name, input = {}) {
   const eff = effectiveToolName(name, input);
-  if (input.toolName) return String(input.toolName);
+  if (input.toolName) {
+    const nested = input.arguments && typeof input.arguments === 'object' ? input.arguments : {};
+    const nestedPath = nested.path || nested.file_path || nested.filePath || nested.target_file || nested.targetFile;
+    return nestedPath ? `${input.toolName} ${nestedPath}` : String(input.toolName);
+  }
   if (input.namespace && !input.toolName) return `${input.namespace}:`;
   if (input.query) return String(input.query).slice(0, 120);
   if (input.command) return String(input.command);
@@ -264,8 +402,8 @@ export function parseHeadMeta(lines) {
     if (o.type === 'ai-title' && o.aiTitle) {
       aiTitle = String(o.aiTitle).trim();
     }
-    if (o.type === 'user' && !o.isMeta && !firstUser) {
-      const text = stripCursor(extractText(o.message?.content));
+    if (!firstUser) {
+      const text = stripCursor(claudeVisibleUserText(o));
       if (text) firstUser = text.slice(0, 120);
     }
   }
@@ -301,9 +439,10 @@ export function parseLines(lines, { tool, sessionId, headMeta = null, fallbackTi
         ? new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         : '';
 
-      if (o.type === 'user' && !o.isMeta) {
+      if (o.type === 'user' || (o.type === 'attachment' && o.attachment?.type === 'queued_command')) {
+        const visible = claudeVisibleUserText(o);
         const content = o.message?.content;
-        if (Array.isArray(content)) {
+        if (o.type === 'user' && Array.isArray(content)) {
           for (const c of content) {
             if (c?.type !== 'tool_result') continue;
             const idx = pendingTools.get(c.tool_use_id);
@@ -322,7 +461,7 @@ export function parseLines(lines, { tool, sessionId, headMeta = null, fallbackTi
           if (onlyResults) continue;
         }
 
-        const text = extractText(content);
+        const text = visible;
         if (!text?.trim() || text.startsWith('<')) continue;
         items.push({ kind: 'user', id: o.uuid || `user:${ts || ''}:${text.slice(0, 24)}`, text, ts, timeLabel });
         logs.push({
@@ -434,14 +573,30 @@ export function parseLines(lines, { tool, sessionId, headMeta = null, fallbackTi
       const role = o.role ?? (o.type === 'user' ? 'user' : o.type === 'assistant' ? 'assistant' : null);
       const content = o.message?.content;
       const text = stripCursor(extractText(content));
+      let part = 0;
       if (role === 'user' && text) {
         if (!cursorFirstUser) cursorFirstUser = text;
-        items.push({ kind: 'user', id: `user:${items.length}:${text.slice(0, 24)}`, text, ts: null, timeLabel: '' });
+        items.push({ kind: 'user', id: cursorStableId('user', line, part++), text, ts: null, timeLabel: '' });
         logs.push({ ts: '--:--:--', tag: 'you', msg: text.slice(0, 220), tone: 'dim' });
       }
       if (role === 'assistant') {
+        if (Array.isArray(content)) {
+          for (const c of content) {
+            if (c?.type !== 'thinking' && c?.type !== 'reasoning') continue;
+            const tText = c.thinking || c.text || '';
+            if (!String(tText).trim()) continue;
+            items.push({
+              kind: 'thinking',
+              id: cursorStableId('thinking', line, part++),
+              text: String(tText),
+              ts: null,
+              timeLabel: '',
+              status: 'done',
+            });
+          }
+        }
         if (text) {
-          items.push({ kind: 'agent', id: `agent:${items.length}:${text.slice(0, 16)}`, text, ts: null, timeLabel: '' });
+          items.push({ kind: 'agent', id: cursorStableId('agent', line, part++), text, ts: null, timeLabel: '' });
           logs.push({ ts: '--:--:--', tag: 'cursor', msg: text.slice(0, 220), accent: true, tone: 'accent' });
         }
         if (Array.isArray(content)) {
@@ -456,7 +611,7 @@ export function parseLines(lines, { tool, sessionId, headMeta = null, fallbackTi
             const cmd = toolCmd(c.name, c.input || {});
             const item = {
               kind: 'tool',
-              id: `tool:${c.id || `${items.length}`}`,
+              id: `tool:${c.id || cursorStableId('tool', line, part++)}`,
               toolKind: kind,
               name: c.name,
               cmd,
@@ -546,7 +701,7 @@ export async function getTimeline(sessionId, { limit = 80, fallbackTitle = null 
       ? path.join(found.chatsDir, 'store.db')
       : undefined;
     const acpRead = await readAcpMessages(uuid, { dbPath });
-    const approvals = listPending().filter((p) => !p.sessionId || p.sessionId === sessionId);
+    const approvals = listPending().filter((p) => approvalBelongsToSession(p, sessionId));
     let items = acpRead.ok ? acpRead.items.slice(-limit) : [{
       kind: 'agent',
       id: 'acp:readonly',
@@ -574,7 +729,7 @@ export async function getTimeline(sessionId, { limit = 80, fallbackTitle = null 
     return {
       sessionId,
       tool: 'cursor',
-      title: acpTitle && acpTitle !== sessionId ? acpTitle : (fb || acpTitle || sessionId),
+      title: getMeta(sessionId).title || (acpTitle && acpTitle !== sessionId ? acpTitle : (fb || acpTitle || sessionId)),
       model: found.chatsOnly ? 'Cursor CLI' : 'Cursor IDE',
       cwd: acpMeta?.cwd || null,
       gitBranch: null,
@@ -590,26 +745,52 @@ export async function getTimeline(sessionId, { limit = 80, fallbackTitle = null 
 
   const headLines = found.filePath ? await readHeadLines(found.filePath) : [];
   const headMeta = parseHeadMeta(headLines);
-  const lines = await readTailLines(found.filePath);
-  const { items, logs, meta } = parseLines(lines, {
-    tool: found.tool,
-    sessionId,
-    headMeta,
-    fallbackTitle,
-  });
+  let items = [];
+  let logs = [];
+  let meta = { title: sessionId, titleFull: sessionId, gitBranch: '—', cwd: null, model: found.tool === 'cursor' ? 'Cursor Agent' : 'Claude Code' };
+  let composerState = null;
+  if (found.tool === 'cursor') {
+    const snap = await loadComposerSnapshot(extractCursorUuid(sessionId));
+    if (snap?.items?.length) {
+      items = snap.items;
+      logs = snap.logs;
+      composerState = snap.state;
+      if (snap.title) {
+        meta.title = snap.title;
+        meta.titleFull = snap.title;
+      }
+      if (snap.model) meta.model = snap.model;
+    }
+  }
+  if (!items.length) {
+    const lines = await readTailLines(found.filePath);
+    const parsedFile = parseLines(lines, {
+      tool: found.tool,
+      sessionId,
+      headMeta,
+      fallbackTitle,
+    });
+    items = parsedFile.items;
+    logs = parsedFile.logs;
+    meta = parsedFile.meta;
+  }
 
+  if (found.tool === 'cursor' && found.filePath) await enrichAnonymousMcp(items, found.filePath);
   const sliced = items.slice(-limit);
   const logSlice = logs.slice(-160);
   const live = found.tool === 'claude'
     ? (await listLiveClaudeSessions()).find((s) => s.sessionId === sessionId && s.alive)
     : null;
-  const approvals = listPending().filter((p) => !p.sessionId || p.sessionId === sessionId);
+  const approvals = listPending().filter((p) => approvalBelongsToSession(p, sessionId));
   const wait = approvals.length > 0;
   let sessionState = 'done';
   if (wait) sessionState = 'wait';
   else if (live) sessionState = live.status === 'idle' ? 'idle' : 'running';
   else if (found.tool === 'cursor') {
     sessionState = await deriveCursorTranscriptState(found.filePath);
+    if (composerState === 'running') sessionState = 'running';
+    else if (composerState === 'idle' && sessionState === 'running') sessionState = 'idle';
+    else if (!composerState && sessionState !== 'running') sessionState = 'running';
   }
   markLastThinkingStreaming(sliced, sessionState);
 
@@ -640,13 +821,18 @@ export async function getTimeline(sessionId, { limit = 80, fallbackTitle = null 
   let title = meta.titleFull || meta.title;
   if (found.tool === 'claude') {
     title = resolveClaudeTimelineTitle(sessionId, meta, headMeta, fallbackTitle);
+  } else if (found.tool === 'cursor') {
+    const picked = await resolveCursorTimelineTitle(sessionId, title, fallbackTitle);
+    if (picked) title = picked;
   }
+  const renamed = getMeta(sessionId).title;
+  if (renamed) title = renamed;
 
   return {
     sessionId,
     tool: found.tool,
     title,
-    model: meta.model,
+    model: found.tool === 'cursor' && ideInject ? 'Cursor IDE' : meta.model,
     cwd: meta.cwd,
     gitBranch: meta.gitBranch,
     live: sessionState === 'running' || sessionState === 'wait' || (found.tool === 'claude' ? Boolean(live) : false),

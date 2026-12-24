@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import { listAllSessions } from './sessions.js';
 import { findSessionFile } from './sessions.js';
+import { extractUserQuery } from './cursor-store.js';
 
 function extractText(content) {
   if (typeof content === 'string') return content;
@@ -89,10 +90,13 @@ export async function searchSessions(q, { limit = 30 } = {}) {
         } else {
           if (o.role === 'user') {
             field = 'user';
-            text = extractText(o.message?.content);
+            text = extractUserQuery(extractText(o.message?.content));
           } else if (o.role === 'assistant') {
             field = 'agent';
-            text = extractText(o.message?.content);
+            text = extractText(o.message?.content)
+              .replace(/<\/?[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
           }
         }
         if (field && text && text.toLowerCase().includes(needle.toLowerCase())) {

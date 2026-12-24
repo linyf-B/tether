@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { claudeHome } from './paths.js';
+import { claudeHome, tetherDataDir } from './paths.js';
 import { loadDispatched } from './dispatch-registry.js';
 import { listLiveClaudeSessions } from './pipe-send.js';
 import { listPending } from './approvals.js';
@@ -16,6 +16,8 @@ import {
   resolveCursorStorage,
 } from './cursor-store.js';
 import { repoNameFromCwd, isDescendantPath } from './git-run.js';
+import { loadComposerListHint } from './cursor-composer.js';
+import { canonicalSessionId, cursorUuidOf } from './session-keys.js';
 
 export const ORPHAN_DISPATCHED_GROUP_ID = '__tether_orphan_dispatched__';
 export const SESSION_READONLY_REASON = '这是只读的派发/子 Agent 会话，不能直接发送。请在父会话里下达指令。';
@@ -52,12 +54,19 @@ export function trimCursorRowsForList(rows) {
 
   const picked = [];
   const pickedIds = new Set();
+  const pin = (s) => {
+    if (!s || pickedIds.has(s.id)) return;
+    picked.push(s);
+    pickedIds.add(s.id);
+  };
+  // 正在跑或待审批的会话必须留在列表里，不能被 TOP_N 裁掉。
+  for (const s of fresh) {
+    if (s.state === 'live' || s.state === 'wait') pin(s);
+  }
   const takeUpToCap = (list) => {
     for (const s of list) {
       if (picked.length >= CURSOR_LIST_TOP_N) break;
-      if (pickedIds.has(s.id)) continue;
-      picked.push(s);
-      pickedIds.add(s.id);
+      pin(s);
     }
   };
   takeUpToCap(ideFresh);
@@ -229,9 +238,12 @@ async function scanClaudeJsonl(filePath) {
       if (!Number.isNaN(t)) lastTs = t;
     }
     if (o.type === 'assistant' && o.message?.model) model = o.message.model;
-    if (o.type === 'user' && !o.isMeta) {
-      const t = extractText(o.message?.content);
-      if (readable(t, o)) lastUser = t.slice(0, 120);
+    if (o.type === 'user' || (o.type === 'attachment' && o.attachment?.type === 'queued_command')) {
+      const t = o.isMeta || o.type === 'attachment'
+        ? String((o.type === 'attachment' ? o.attachment?.prompt : '') || '').trim()
+          || String(extractText(o.message?.content) || '').replace(/^Another Claude session sent a message(?: while you were working)?:\s*/m, '').split('\n\nThis came from another Claude session')[0].trim()
+        : extractText(o.message?.content);
+      if (readable(t, { ...o, isMeta: false })) lastUser = t.slice(0, 120);
     }
     if (o.type === 'assistant') {
       const t = extractText(o.message?.content);
@@ -266,8 +278,37 @@ async function scanClaudeJsonl(filePath) {
 const gitBranchCache = new Map();
 /** @type {Map<string, { mtimeMs: number, size: number, meta: object }>} */
 const fileScanCache = new Map();
+let claudeScanCacheLoaded = false;
+let claudeScanCacheTimer = null;
+
+function claudeScanCachePath() {
+  return path.join(tetherDataDir(), 'claude-list-cache.json');
+}
+
+function loadClaudeScanCache() {
+  if (claudeScanCacheLoaded) return;
+  claudeScanCacheLoaded = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(claudeScanCachePath(), 'utf8'));
+    for (const [key, value] of Object.entries(raw || {})) {
+      if (value && typeof value === 'object' && value.meta) fileScanCache.set(key, value);
+    }
+  } catch { /* 没有缓存时照常扫描 */ }
+}
+
+function scheduleClaudeScanCacheSave() {
+  if (claudeScanCacheTimer) return;
+  claudeScanCacheTimer = setTimeout(() => {
+    claudeScanCacheTimer = null;
+    try {
+      fs.mkdirSync(tetherDataDir(), { recursive: true });
+      fs.writeFileSync(claudeScanCachePath(), JSON.stringify(Object.fromEntries(fileScanCache)), 'utf8');
+    } catch { /* */ }
+  }, 200);
+}
 
 async function scanClaudeJsonlCached(filePath) {
+  loadClaudeScanCache();
   const st = await fsp.stat(filePath);
   const hit = fileScanCache.get(filePath);
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
@@ -276,6 +317,7 @@ async function scanClaudeJsonlCached(filePath) {
   }
   const meta = await scanClaudeJsonl(filePath);
   fileScanCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, meta });
+  scheduleClaudeScanCacheSave();
   return meta;
 }
 
@@ -320,7 +362,81 @@ function lastPreview(s) {
   return { kind: 'text', text: '' };
 }
 
+let listCache = null;
+let listCacheAt = 0;
+let listInflight = null;
+const listHintCache = new Map();
+
+function listSnapshotPath() {
+  return path.join(tetherDataDir(), 'sessions-list-cache.json');
+}
+
+function readListSnapshot() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(listSnapshotPath(), 'utf8'));
+    if (parsed && Array.isArray(parsed.sessions)) return parsed;
+  } catch { /* */ }
+  return null;
+}
+
+function writeListSnapshot(listed) {
+  try {
+    fs.mkdirSync(tetherDataDir(), { recursive: true });
+    fs.writeFileSync(listSnapshotPath(), JSON.stringify(listed), 'utf8');
+  } catch { /* */ }
+}
+
+function startListRebuild() {
+  if (listInflight) return listInflight;
+  listInflight = listAllSessionsNow()
+    .then((listed) => {
+      listCache = listed;
+      listCacheAt = Date.now();
+      writeListSnapshot(listed);
+      return listed;
+    })
+    .finally(() => { listInflight = null; });
+  return listInflight;
+}
+
+function overlayPending(listed) {
+  if (!listed?.sessions) return listed;
+  const pending = listPending();
+  const counts = new Map();
+  for (const item of pending) {
+    const uuid = cursorUuidOf(item.sessionId);
+    const keys = new Set([item.sessionId, canonicalSessionId(item.sessionId), uuid].filter(Boolean));
+    for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const sessions = listed.sessions.map((s) => {
+    const wait = counts.get(s.id) || counts.get(s.rawUuid) || 0;
+    if (!wait) return s.pendingApprovals ? { ...s, pendingApprovals: 0, state: s.state === 'wait' ? 'idle' : s.state } : s;
+    return { ...s, pendingApprovals: wait, state: 'wait', live: true };
+  });
+  return {
+    ...listed,
+    sessions,
+    stats: { ...(listed.stats || {}), pendingApprovals: pending.length },
+  };
+}
+
 export async function listAllSessions() {
+  if (listCache && Date.now() - listCacheAt < 1500) return overlayPending(listCache);
+  if (listCache) {
+    startListRebuild();
+    return overlayPending(listCache);
+  }
+  const snap = readListSnapshot();
+  if (snap) {
+    listCache = snap;
+    listCacheAt = 0;
+    startListRebuild();
+    return overlayPending(snap);
+  }
+  return overlayPending(await startListRebuild());
+}
+
+async function listAllSessionsNow() {
   const seenScanPaths = new Set();
   const live = await listLiveClaudeSessions();
   const liveById = new Map(live.filter((s) => s.alive).map((s) => [s.sessionId, s]));
@@ -328,7 +444,13 @@ export async function listAllSessions() {
   const pendingBySession = new Map();
   for (const p of pending) {
     if (!p.sessionId) continue;
-    pendingBySession.set(p.sessionId, (pendingBySession.get(p.sessionId) || 0) + 1);
+    const keys = new Set([p.sessionId, canonicalSessionId(p.sessionId)]);
+    const uuid = cursorUuidOf(p.sessionId);
+    if (uuid) keys.add(uuid);
+    for (const key of keys) {
+      if (!key) continue;
+      pendingBySession.set(key, (pendingBySession.get(key) || 0) + 1);
+    }
   }
 
   const sessions = [];
@@ -351,7 +473,7 @@ export async function listAllSessions() {
           const wait = pendingBySession.get(meta.sessionId) || 0;
           let state = 'idle';
           if (wait) state = 'wait';
-          else if (liveMeta) state = liveMeta.status === 'idle' ? 'live' : 'live';
+          else if (liveMeta) state = liveMeta.status === 'idle' ? 'idle' : 'live';
           else if (Date.now() - meta.lastActivityMs > 6 * 3600 * 1000) state = 'done';
           else state = 'idle';
 
@@ -373,6 +495,7 @@ export async function listAllSessions() {
             canSend: Boolean(liveMeta),
           });
         } catch { /* skip */ }
+        await new Promise((resolve) => setImmediate(resolve));
       }
     }
   } catch { /* no claude projects */ }
@@ -391,6 +514,26 @@ export async function listAllSessions() {
   cursorRows = trimCursorRowsForList(cursorRows);
   for (const s of cursorRows) {
     s.repo = repoNameFromCwd(s.cwd);
+    if (s.rawUuid && s.state !== 'wait') {
+      try {
+        const cachedHint = listHintCache.get(s.rawUuid);
+        const hintTtl = s.state === 'live' ? 2000 : 8000;
+        const hint = cachedHint && Date.now() - cachedHint.at < hintTtl ? cachedHint.hint : await loadComposerListHint(s.rawUuid);
+        if (hint) listHintCache.set(s.rawUuid, { at: Date.now(), hint });
+        if (hint) {
+          s.state = hint.state === 'running' ? 'live' : 'idle';
+          s.live = s.state === 'live';
+          s.liveStatus = s.state;
+          if (hint.preview) s.last = hint.preview;
+          if (hint.activityMs && hint.activityMs > (s.lastActivityMs || 0)) {
+            s.lastActivityMs = hint.activityMs;
+            const sec = Math.max(0, Math.floor((Date.now() - hint.activityMs) / 1000));
+            s.rel = sec < 60 ? `${sec}s` : (sec < 3600 ? `${Math.floor(sec / 60)} 分钟` : `${Math.floor(sec / 3600)} 小时`);
+          }
+        }
+      } catch { /* 列表仍用 transcript 预览 */ }
+    }
+    await new Promise((resolve) => setImmediate(resolve));
   }
 
   for (const s of claudeSessions) {
@@ -471,9 +614,10 @@ export function cursorSendBlockedReason(sessionId) {
 export async function isCursorIdeInjectSession(sessionId) {
   if (!String(sessionId || '').startsWith('cursor:')) return false;
   if (cursorReadonlySendReason(sessionId)) return false;
-  const { sessions } = await listAllSessions();
-  const row = findCursorSessionRow(sessionId, sessions);
-  return row?.tool === 'cursor' && row?.origin === 'ide';
+  const rawId = extractCursorUuid(sessionId);
+  if (!rawId) return false;
+  const storage = resolveCursorStorage(rawId);
+  return storage?.kind === 'acp' || storage?.kind === 'chats' || storage?.kind === 'transcript' || storage?.kind === 'composer';
 }
 
 export function isSessionReadOnly(sessionId, sessions) {

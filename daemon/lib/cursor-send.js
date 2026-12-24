@@ -71,18 +71,35 @@ export function resolveCursorWorkspace(projectKey) {
     return process.env.TETHER_DEFAULT_WORKSPACE;
   }
 
-  // 2) 项目目录里的线索（repo.json / terminals / transcripts）
-  const fromDir = workspaceFromProjectDir(root);
-  if (fromDir) {
-    wsCacheSet(key, fromDir);
-    return fromDir;
-  }
-
-  // 3) 解码 projectKey 得到真实路径
+  // 2) 解码 projectKey。terminals 里的 cwd 经常是仓库子目录（例如 daemon/），不能盖过项目根。
   const decoded = decodeProjectKey(key);
-  if (decoded) {
-    wsCacheSet(key, decoded);
-    return decoded;
+  const fromDir = workspaceFromProjectDir(root);
+  let chosen = decoded || fromDir || null;
+  if (decoded && fromDir) {
+    const rootPath = path.resolve(decoded).toLowerCase();
+    const hintPath = path.resolve(fromDir).toLowerCase();
+    if (hintPath === rootPath || hintPath.startsWith(`${rootPath}${path.sep}`)) chosen = decoded;
+    else chosen = fromDir;
+  }
+  if (chosen) {
+    let cur = path.resolve(chosen);
+    const original = cur;
+    for (let i = 0; i < 8; i += 1) {
+      try {
+        if (fs.existsSync(path.join(cur, '.git'))) {
+          chosen = cur;
+          break;
+        }
+      } catch { /* */ }
+      const parent = path.dirname(cur);
+      if (!parent || parent === cur) {
+        chosen = original;
+        break;
+      }
+      cur = parent;
+    }
+    wsCacheSet(key, chosen);
+    return chosen;
   }
 
   // 注意：不再做「后缀匹配其它 project 目录」。projectKey 里常含 workspace hash，

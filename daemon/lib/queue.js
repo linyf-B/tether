@@ -28,6 +28,11 @@ function relTime(ms) {
   return `${Math.floor(min / 60)} 小时`;
 }
 
+export function listQueuedSessionIds() {
+  const all = readAll();
+  return Object.keys(all).filter((id) => Array.isArray(all[id]) && all[id].length);
+}
+
 export function listQueue(sessionId) {
   const all = readAll();
   const q = all[sessionId] || [];
@@ -45,6 +50,22 @@ export function enqueue(sessionId, text) {
   all[sessionId] = q;
   writeAll(all);
   return { ...item, rel: relTime(item.createdAt) };
+}
+
+/** 排空失败时把原条目放回队头，避免消息从队列消失。 */
+export function requeueFront(sessionId, item) {
+  if (!sessionId || !item?.text) return null;
+  const all = readAll();
+  const q = all[sessionId] || [];
+  const restored = {
+    id: item.id || crypto.randomUUID(),
+    text: String(item.text),
+    createdAt: item.createdAt || Date.now(),
+  };
+  q.unshift(restored);
+  all[sessionId] = q;
+  writeAll(all);
+  return { ...restored, rel: relTime(restored.createdAt) };
 }
 
 export function dequeue(sessionId, qid) {

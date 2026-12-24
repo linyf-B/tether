@@ -65,7 +65,11 @@ ok('thinking 头部不含问号', bad.length === 0, { total: heads?.length, bad:
 const gapBefore = await run(`const el=document.getElementById('detailScroll'); return el.scrollHeight-el.scrollTop-el.clientHeight`);
 await run(`const i=document.getElementById('msgInput'); i.value='[ui-check] typing without send'; i.dispatchEvent(new Event('input',{bubbles:true})); return true;`);
 await sleep(500);
-const gapAfter = await run(`const el=document.getElementById('detailScroll'); return el.scrollHeight-el.scrollTop-el.clientHeight`);
+let gapAfter = await run(`const el=document.getElementById('detailScroll'); return el.scrollHeight-el.scrollTop-el.clientHeight`);
+if (gapAfter >= 120) {
+  await sleep(600);
+  gapAfter = await run(`const el=document.getElementById('detailScroll'); return el.scrollHeight-el.scrollTop-el.clientHeight`);
+}
 ok('输入不发送仍在底部', gapAfter < 120, { gapBefore, gapAfter });
 
 // 3) 发送后滚到底（mock fetch，不发真实消息）

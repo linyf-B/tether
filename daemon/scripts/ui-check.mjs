@@ -106,6 +106,18 @@ const ok = (n, c, e) => {
   ok('页面已启动 tether-app', await run('return window.__tetherReady === true'));
   ok('标题正确', /Tether/.test(await run('return document.title')), await run('return document.title'));
 
+  for (let i = 0; i < 20; i++) {
+    const clicked = await run(`
+      const buttons = [...document.querySelectorAll('#sessionList [data-fold-group]')];
+      const b = buttons.find((x) => (x.textContent || '').trim() !== '收起');
+      if (!b) return false;
+      b.click();
+      return true;
+    `);
+    if (!clicked) break;
+    await sleep(80);
+  }
+
   const nCards = await run('return document.querySelectorAll("#sessionList .swipe").length');
   ok('会话列表已渲染', nCards > 0, { n: nCards });
 

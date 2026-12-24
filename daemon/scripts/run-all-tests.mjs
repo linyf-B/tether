@@ -20,6 +20,8 @@ const BACKEND = [
   'test-inject.mjs',
   'test-realtime-resilience.mjs',
   'test-cursor-state.mjs',
+  'test-session-diff.mjs',
+  'test-cursor-composer.mjs',
   'test-cursor-run-order.mjs',
   'test-addr-sync.mjs',
 ];

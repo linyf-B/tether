@@ -4,7 +4,6 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
@@ -13,17 +12,23 @@ import {
   listAllSessions, findSessionFile, cursorSendBlockedReason, cursorCliSendBlockedReason,
   isCursorIdeInjectSession,
 } from './lib/sessions.js';
-import { injectToCursor } from './lib/cursor-inject.js';
+import { injectToCursor, createIdeSession, stopIdeSession, resolveIdeApproval, applyIdeModel, sendClaudeInIde } from './lib/cursor-inject.js';
+import { listLiveClaudeSessions } from './lib/pipe-send.js';
+import { cursorSessionContainsText, listWaitingCursorApprovals } from './lib/cursor-composer.js';
+import { clickCursorApproval } from './lib/cursor-approval-click.js';
+import { listCursorChatsCreatedAfter, formatCursorSessionId, findWorkspaceByUuid, workspacePathMatches } from './lib/cursor-store.js';
+import { listAgentCommands } from './lib/agent-commands.js';
+import { warmupCursorModels } from './lib/cursor-models.js';
 import { getTimeline } from './lib/timeline.js';
 import { readIncrement, watchSession, deriveSessionState, listWatchers } from './lib/timeline-stream.js';
 import { startCursorRun, stopCursorRun, getRun, listRuns, subscribeRun, isRunning as cursorIsRunning, combineRunTimeline } from './lib/cursor-run.js';
 import {
-  listPending, createApproval, resolveApproval, getDecision, riskFromCommand, readAudit,
+  listPending, createApproval, resolveApproval, getDecision, riskFromCommand, readAudit, syncIdeApprovals,
 } from './lib/approvals.js';
 import { sendToLiveClaude, sendInterrupt } from './lib/pipe-send.js';
 import { sendToCursorSession } from './lib/cursor-send.js';
 import { getSessionDiff, keepFile, undoFile } from './lib/diff.js';
-import { listQueue, enqueue, dequeue, promote, popNext } from './lib/queue.js';
+import { listQueue, listQueuedSessionIds, enqueue, requeueFront, dequeue, promote, popNext } from './lib/queue.js';
 import { getMeta, patchMeta, mergeSessionMeta } from './lib/session-meta.js';
 import { take as takePendingAction, register as registerPendingAction } from './lib/pending-actions.js';
 import { estimateUsage } from './lib/usage.js';
@@ -36,6 +41,7 @@ import { transcribeBuffer, speechEngine } from './lib/speech.js';
 import { gitRun, isGitRepo } from './lib/git-run.js';
 import { listSessionRepoFiles } from './lib/session-files.js';
 import { listCursorModels } from './lib/cursor-models.js';
+import { listIdeModels } from './lib/ide-models.js';
 import { resolveSessionCwd } from './lib/session-cwd.js';
 import { claudeHome, tetherDataDir } from './lib/paths.js';
 import { resolveAccessBases, getLanIpv4, readTunnelPublicUrl } from './lib/access-urls.js';
@@ -50,6 +56,20 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, 'public');
+
+function tetherVersion() {
+  const candidates = [
+    path.join(__dirname, '..', 'extension', 'package.json'),
+    path.join(__dirname, 'package.json'),
+  ];
+  for (const p of candidates) {
+    try {
+      const v = JSON.parse(fs.readFileSync(p, 'utf8')).version;
+      if (v) return String(v);
+    } catch { /* next */ }
+  }
+  return 'dev';
+}
 const HOST = process.env.TETHER_HOST || process.env.PHONE_BRIDGE_HOST || '0.0.0.0';
 const PORT = Number(process.env.TETHER_PORT || process.env.PHONE_BRIDGE_PORT || 47823);
 const TOKEN = process.env.TETHER_TOKEN || process.env.PHONE_BRIDGE_TOKEN || crypto.randomBytes(24).toString('hex');
@@ -220,7 +240,7 @@ function loadPrefs() {
   try {
     return JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
   } catch {
-    return { wifiOnly: false, e2e: true, pushApprovals: true, autoSubmitInjected: false };
+    return { wifiOnly: false, e2e: true, pushApprovals: true, autoSubmitInjected: true };
   }
 }
 
@@ -257,6 +277,100 @@ function broadcast(obj) {
   for (const ws of sockets) {
     if (ws.readyState === 1) ws.send(raw);
   }
+}
+
+let ideApprovalRefresh = null;
+
+async function refreshIdeApprovals() {
+  if (ideApprovalRefresh) return ideApprovalRefresh;
+  ideApprovalRefresh = (async () => {
+    try {
+      const items = await listWaitingCursorApprovals();
+      const before = listPending().length;
+      const pending = syncIdeApprovals(items);
+      if (pending.length !== before) broadcast({ type: 'approvals_changed' });
+      return pending;
+    } catch {
+      return listPending();
+    } finally {
+      ideApprovalRefresh = null;
+    }
+  })();
+  return ideApprovalRefresh;
+}
+
+async function waitCursorTextLanded(sessionId, text, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cursorSessionContainsText(sessionId, text)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return cursorSessionContainsText(sessionId, text);
+}
+
+async function waitClaudeTextLanded(sessionId, text, timeoutMs = 8000) {
+  const needle = String(text || '').trim();
+  if (!needle) return false;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (claudeSessionContainsText(sessionId, needle)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return claudeSessionContainsText(sessionId, needle);
+}
+
+function claudeSessionContainsText(sessionId, text) {
+  const found = findSessionFile(sessionId);
+  if (!found?.filePath || !fs.existsSync(found.filePath)) return false;
+  try {
+    const st = fs.statSync(found.filePath);
+    const start = Math.max(0, st.size - 400_000);
+    const fd = fs.openSync(found.filePath, 'r');
+    const buf = Buffer.alloc(st.size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    fs.closeSync(fd);
+    return buf.toString('utf8').includes(text);
+  } catch {
+    return false;
+  }
+}
+
+function claudeRowText(row) {
+  const content = row?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((part) => part?.text || '').join('');
+  return '';
+}
+
+/** IDE 会藏掉 isMeta 行。只有普通用户气泡才算手机消息已经出现在 Claude Code 里。 */
+function claudeSessionHasVisibleUserText(sessionId, text) {
+  const needle = String(text || '').trim();
+  const found = findSessionFile(sessionId);
+  if (!needle || !found?.filePath || !fs.existsSync(found.filePath)) return false;
+  try {
+    const lines = fs.readFileSync(found.filePath, 'utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0 && i >= lines.length - 80; i -= 1) {
+      if (!lines[i]) continue;
+      let row;
+      try { row = JSON.parse(lines[i]); } catch { continue; }
+      if (row?.isMeta) continue;
+      const role = row?.message?.role || row?.type || '';
+      if (role !== 'user') continue;
+      if (claudeRowText(row).includes(needle)) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function waitClaudeVisibleUserText(sessionId, text, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (claudeSessionHasVisibleUserText(sessionId, text)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return claudeSessionHasVisibleUserText(sessionId, text);
 }
 
 async function listSessionsMerged() {
@@ -323,6 +437,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/bootstrap') {
+      await refreshIdeApprovals();
       const [machine, listed] = await Promise.all([getMachine(), listSessionsMerged()]);
       const pending = listPending();
       const access = accessInfo(req);
@@ -336,7 +451,7 @@ const server = http.createServer(async (req, res) => {
       }));
       let qrSvg = '';
       try {
-        qrSvg = await QRCode.toString(link, { type: 'svg', margin: 1, width: 136, color: { dark: '#E3DED3', light: '#0A0C0F00' } });
+        qrSvg = await QRCode.toString(link, { type: 'svg', margin: 1, width: 168, color: { dark: '#111111', light: '#ffffff' } });
       } catch { /* */ }
       return json(res, 200, {
         machine: {
@@ -368,10 +483,12 @@ const server = http.createServer(async (req, res) => {
           rendezvous: getRendezvousInfo(TOKEN),
         },
         claudeHome: claudeHome(),
+        version: tetherVersion(),
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/sessions') {
+      await refreshIdeApprovals();
       return json(res, 200, await listSessionsMerged());
     }
 
@@ -385,6 +502,18 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/cursor/models') {
       return json(res, 200, { models: listCursorModels() });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/models') {
+      const tool = url.searchParams.get('tool') === 'claude' ? 'claude' : 'cursor';
+      const sessionId = url.searchParams.get('sessionId') || '';
+      return json(res, 200, await listIdeModels({ tool, sessionId }));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/commands') {
+      const tool = url.searchParams.get('tool') === 'claude' ? 'claude' : 'cursor';
+      const workspace = url.searchParams.get('workspace') || '';
+      return json(res, 200, await listAgentCommands({ tool, workspace }));
     }
 
     if (req.method === 'GET' && url.pathname.match(/^\/api\/sessions\/[^/]+\/files$/)) {
@@ -405,17 +534,82 @@ const server = http.createServer(async (req, res) => {
       };
       const text = String(body.text || '').trim();
       if (!text) {
-        patchMeta(`pending:${crypto.randomUUID()}`, { workspace, config, pending: true });
-        return json(res, 200, { ok: true, pending: true, workspace, config, dispatched: false });
+        return json(res, 400, { error: '请输入第一条消息。空白会话不会写入 Cursor 列表，IDE 里也对不上。' });
       }
-      const bin = findAgentBin();
-      const args = ['--print', '--trust', '--workspace', workspace];
-      if (config.model) args.push('--model', config.model);
-      if (config.mode === 'plan') args.push('--mode', 'plan');
-      else if (config.mode === 'ask') args.push('--mode', 'ask');
-      args.push(text);
-      spawn(bin, args, { cwd: workspace, windowsHide: true, shell: true, detached: true, stdio: 'ignore' }).unref();
-      return json(res, 200, { ok: true, workspace, config, dispatched: true });
+      const startedAt = Date.now();
+      const created = await createIdeSession({
+        text,
+        submit: true,
+        mode: config.mode,
+        model: config.model,
+        workspace,
+      });
+      if (!created.ok) {
+        return json(res, 200, {
+          ok: false,
+          reason: created.reason || '无法在 Cursor IDE 新建会话',
+          workspace,
+          config,
+          openCount: created.openCount ?? null,
+          focusedMatch: created.focusedMatch ?? null,
+          visible: created.visible ?? null,
+        });
+      }
+      const composerUuid = String(created.composerId || '').replace(/^cursor:/, '').split(':').pop();
+      let sessionId = null;
+      let landedCwd = null;
+      for (let i = 0; i < 75; i += 1) {
+        const chats = await listCursorChatsCreatedAfter(startedAt - 1500);
+        const resolved = chats.map((c) => ({
+          ...c,
+          cwd: c.cwd || findWorkspaceByUuid(c.uuid, { allowDefault: false }),
+        }));
+        const exact = composerUuid ? resolved.find((c) => c.uuid === composerUuid) : null;
+        if (exact?.cwd) {
+          landedCwd = exact.cwd;
+          if (workspacePathMatches(exact.cwd, workspace)) {
+            sessionId = exact.id;
+            break;
+          }
+          break;
+        }
+        if (!composerUuid) {
+          const hit = resolved.find((c) => workspacePathMatches(c.cwd, workspace));
+          if (hit) {
+            sessionId = hit.id;
+            landedCwd = hit.cwd;
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      if (!sessionId) {
+        broadcast({ type: 'sessions_changed' });
+        const wrongRepo = landedCwd && !workspacePathMatches(landedCwd, workspace);
+        return json(res, 200, {
+          ok: false,
+          workspace,
+          config,
+          dispatched: true,
+          ide: true,
+          sessionId: null,
+          reason: wrongRepo
+            ? '新建会话落到了其他仓库，没有记为成功'
+            : 'Cursor 已执行新建，但目标仓库里还没有这条会话',
+        });
+      }
+      patchMeta(sessionId, { workspace, config });
+      broadcast({ type: 'sessions_changed' });
+      return json(res, 200, {
+        ok: true,
+        workspace,
+        config,
+        dispatched: true,
+        ide: true,
+        sessionId,
+        submitted: Boolean(created.submitted !== false),
+        note: '已在 Cursor IDE 新建会话',
+      });
     }
 
     if (req.method === 'GET' && url.pathname.startsWith('/api/sessions/') && url.pathname.endsWith('/stream')) {
@@ -455,12 +649,9 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname.startsWith('/api/sessions/') && url.pathname.endsWith('/timeline')) {
       const id = parseSessionIdFromPath(url.pathname);
-      const { sessions } = await listAllSessions();
-      const row = sessions.find((s) => s.id === id)
-        || sessions.flatMap((s) => s.children || []).find((c) => c.id === id);
+      await refreshIdeApprovals();
       const data = await getTimeline(id, {
         limit: Number(url.searchParams.get('limit') || 80),
-        fallbackTitle: row?.title || null,
       });
       if (await isCursorIdeInjectSession(id)) {
         data.canSend = true;
@@ -506,9 +697,17 @@ const server = http.createServer(async (req, res) => {
           broadcast({ type: 'session_state', sessionId: id, state: 'idle' });
           return json(res, 200, { ok: true, stopped: true, run: r });
         }
-        return json(res, 200, { ok: false, reason: 'Cursor 会话当前没有运行中的轮次（IDE 侧发起的无法中断）' });
+        const ws = (await resolveSessionCwd(id).catch(() => null)) || getMeta(id)?.workspace || '';
+        const stopped = await stopIdeSession(id, ws);
+        if (stopped.ok) {
+          broadcast({ type: 'session_state', sessionId: id, state: 'idle' });
+          return json(res, 200, { ok: true, stopped: true, via: 'ide' });
+        }
+        return json(res, 200, { ok: false, reason: stopped.reason || '没能停止 Cursor 当前任务' });
       }
-      return json(res, 200, await sendInterrupt(id));
+      const interrupted = await sendInterrupt(id);
+      if (interrupted.ok) broadcast({ type: 'session_state', sessionId: id, state: 'idle' });
+      return json(res, 200, interrupted);
     }
 
     if (req.method === 'PATCH' && url.pathname.match(/^\/api\/sessions\/[^/]+\/config$/)) {
@@ -519,9 +718,62 @@ const server = http.createServer(async (req, res) => {
           ...(getMeta(id).config || {}),
           ...(body.mode ? { mode: body.mode } : {}),
           ...(body.model ? { model: body.model } : {}),
+          ...(body.parameters ? { parameters: body.parameters } : {}),
+          ...(body.effort ? { effort: body.effort } : {}),
         },
       }).config;
-      return json(res, 200, { ok: true, config });
+      let applied = null;
+      if (body.model || body.parameters || body.effort) {
+        const ws = (await resolveSessionCwd(id).catch(() => null)) || getMeta(id)?.workspace || '';
+        if (id.startsWith('cursor:')) {
+          const parameters = Array.isArray(body.parameters) ? [...body.parameters] : [];
+          if (body.effort && !parameters.some((p) => p && p.id === 'effort')) {
+            parameters.push({ id: 'effort', value: String(body.effort) });
+          }
+          applied = await applyIdeModel({
+            sessionId: id,
+            workspace: ws,
+            model: body.model || config.model || '',
+            parameters,
+            effort: body.effort || config.effort || '',
+          }).catch((err) => ({ ok: false, reason: err.message || String(err) }));
+          if (applied?.ok && (body.model || parameters.length)) {
+            const want = String(body.model || config.model || '');
+            let seen = '';
+            for (let i = 0; i < 20; i += 1) {
+              const catalog = await listIdeModels({ tool: 'cursor', sessionId: id }).catch(() => null);
+              seen = String(catalog?.current?.id || '');
+              if (!want || seen === want) break;
+              await new Promise((resolve) => setTimeout(resolve, 400));
+            }
+            if (want && seen && seen !== want) {
+              applied = { ok: false, reason: `IDE 当前模型仍是 ${seen}，没有切到 ${want}`, current: seen };
+            }
+          }
+        } else {
+          const liveClaude = (await listLiveClaudeSessions()).find((s) => s.sessionId === id && s.alive);
+          const lines = [];
+          if (body.model) lines.push(`/model ${body.model}`);
+          if (body.effort) lines.push(`/effort ${body.effort}`);
+          const ultra = Array.isArray(body.parameters) ? body.parameters.find((p) => p.id === 'ultracode') : null;
+          if (ultra) lines.push(String(ultra.value) === 'true' ? '/ultracode' : '/effort high');
+          applied = { ok: true };
+          for (const line of lines) {
+            if (liveClaude && String(liveClaude.entrypoint || '').includes('vscode')) {
+              const ide = await sendClaudeInIde({ sessionId: id, text: line, workspace: liveClaude.cwd || ws || '' });
+              if (!ide.ok) applied = ide;
+              else if (!(await waitClaudeVisibleUserText(id, line))) {
+                applied = { ok: false, reason: '模型命令没有出现在 Claude Code 的用户气泡里' };
+              }
+            } else if (liveClaude) {
+              try { await sendToLiveClaude(id, line); } catch (err) { applied = { ok: false, reason: err.message || String(err) }; }
+            } else {
+              applied = { ok: false, reason: 'Claude 会话未在线，模型还没切到 IDE' };
+            }
+          }
+        }
+      }
+      return json(res, 200, { ok: true, config, applied });
     }
 
     if (req.method === 'PATCH' && url.pathname.match(/^\/api\/sessions\/[^/]+$/) && !url.pathname.endsWith('/config')) {
@@ -766,16 +1018,24 @@ const server = http.createServer(async (req, res) => {
       }
       if (id.startsWith('cursor:')) {
         if (await isCursorIdeInjectSession(id)) {
-          const submit = Boolean(loadPrefs().autoSubmitInjected);
-          const inj = await injectToCursor(text, { submit });
+          const submit = loadPrefs().autoSubmitInjected !== false;
+          const ws = (await resolveSessionCwd(id).catch(() => null)) || getMeta(id)?.workspace || '';
+          const inj = await injectToCursor(text, { submit, sessionId: id, workspace: ws });
           if (inj.ok) {
+            const landed = await waitCursorTextLanded(id, text);
+            if (!landed) {
+              return json(res, 200, {
+                ok: false,
+                reason: '消息没有写入目标会话，已停止当作发送成功',
+              });
+            }
             return json(res, 200, {
               ok: true,
               injected: true,
               submitted: Boolean(inj.submitted),
               note: submit
-                ? '已写入 Cursor 输入框并已尝试自动提交'
-                : '已写入 Cursor 输入框，请在 IDE 里确认后回车；或在设置里开启自动提交',
+                ? '已发送到 Cursor IDE 会话'
+                : '已写入 Cursor 输入框，请在 IDE 里确认后回车',
             });
           }
           return json(res, 200, { ok: false, reason: inj.reason || '无法注入到 Cursor' });
@@ -794,12 +1054,36 @@ const server = http.createServer(async (req, res) => {
           ok: true, streaming: true, runId: started.runId, sessionId: id, cliSession: true,
         });
       }
+      const liveClaude = (await listLiveClaudeSessions()).find((s) => s.sessionId === id && s.alive);
+      if (liveClaude && String(liveClaude.entrypoint || '').includes('vscode')) {
+        const ide = await sendClaudeInIde({
+          sessionId: id,
+          text,
+          workspace: liveClaude.cwd || '',
+        });
+        if (!ide.ok) {
+          return json(res, 200, { ok: false, reason: ide.reason || '没能把消息写进 IDE 里的 Claude Code' });
+        }
+        const landedVisible = await waitClaudeVisibleUserText(id, text);
+        if (!landedVisible) {
+          return json(res, 200, { ok: false, reason: '消息没有以用户气泡出现在 IDE 的 Claude Code 里' });
+        }
+        broadcast({ type: 'sessions_changed' });
+        return json(res, 200, { ok: true, sessionId: id, visible: true });
+      }
       result = await sendToLiveClaude(id, text);
+      if (result?.ok) {
+        const landed = await waitClaudeTextLanded(id, text);
+        if (!landed) {
+          return json(res, 200, { ok: false, reason: '消息没有写入这个 Claude 会话' });
+        }
+      }
       broadcast({ type: 'sessions_changed' });
       return json(res, 200, result);
     }
 
     if (req.method === 'GET' && url.pathname === '/api/approvals') {
+      await refreshIdeApprovals();
       return json(res, 200, { pending: listPending() });
     }
 
@@ -809,6 +1093,20 @@ const server = http.createServer(async (req, res) => {
       const decision = body.decision;
       if (!['allow', 'deny', 'always'].includes(decision)) {
         return json(res, 400, { error: 'decision must be allow|deny|always' });
+      }
+      const current = listPending().find((p) => p.id === id);
+      if (current?.ide || current?.origin === 'Cursor IDE') {
+        const viaIde = await resolveIdeApproval({
+          sessionId: current.sessionId,
+          decision,
+          command: current.command,
+        });
+        if (!viaIde.ok) {
+          const clicked = await clickCursorApproval({ command: current.command, decision });
+          if (!clicked.ok) {
+            return json(res, 200, { ok: false, reason: viaIde.reason || clicked.reason || 'Cursor 里没有点到确认按钮' });
+          }
+        }
       }
       const item = resolveApproval(id, decision);
       if (decision === 'allow' || decision === 'always') {
@@ -871,7 +1169,7 @@ const server = http.createServer(async (req, res) => {
         url: `${c.base}/?token=${TOKEN}&pair=${PAIR_CODE}`,
         ip: c.ip || null,
       }));
-      const qrSvg = await QRCode.toString(link, { type: 'svg', margin: 1, width: 136, color: { dark: '#E3DED3', light: '#0000' } });
+      const qrSvg = await QRCode.toString(link, { type: 'svg', margin: 1, width: 168, color: { dark: '#111111', light: '#ffffff' } });
       return json(res, 200, {
         code: PAIR_CODE,
         url: link,
@@ -997,6 +1295,7 @@ wss.on('connection', (ws, req) => {
 let lastStateSig = '';
 setInterval(async () => {
   try {
+    await refreshIdeApprovals();
     const pending = listPending();
     broadcast({ type: 'tick', pending: pending.length });
     // 会话状态指纹：变化时主动推 session_state，避免前端只能靠 15s 轮询
@@ -1031,8 +1330,8 @@ setInterval(async () => {
 
 setInterval(async () => {
   try {
-    const { sessions } = await listAllSessions();
-    for (const s of sessions) {
+    for (const id of listQueuedSessionIds()) {
+      const s = { id, tool: id.startsWith('cursor:') ? 'cursor' : 'claude' };
       const q = listQueue(s.id);
       if (!q.length) continue;
       if (queueInFlight.has(s.id)) continue;
@@ -1051,8 +1350,15 @@ setInterval(async () => {
       try {
         if (s.id.startsWith('cursor:')) {
           if (await isCursorIdeInjectSession(s.id)) {
-            const submit = Boolean(loadPrefs().autoSubmitInjected);
-            await injectToCursor(item.text, { submit });
+            const submit = loadPrefs().autoSubmitInjected !== false;
+            const ws = (await resolveSessionCwd(s.id).catch(() => null)) || getMeta(s.id)?.workspace || s.cwd || '';
+            const inj = await injectToCursor(item.text, { submit, sessionId: s.id, workspace: ws });
+            if (!inj?.ok) throw new Error(inj?.reason || 'inject failed');
+            const landed = await waitCursorTextLanded(s.id, item.text);
+            if (!landed) {
+              // 注入回报成功但目标会话没有这段文字。可能写进了别的对话，不能再放回队列重发。
+              continue;
+            }
           } else {
             await sendToCursorSession(s.id, item.text);
           }
@@ -1062,13 +1368,16 @@ setInterval(async () => {
         broadcast({ type: 'queue_changed', sessionId: s.id });
         broadcast({ type: 'sessions_changed' });
       } catch {
-        enqueue(s.id, item.text);
+        requeueFront(s.id, item);
       } finally {
         queueInFlight.delete(s.id);
       }
     }
   } catch { /* */ }
-}, 30000);
+}, 2000);
+
+warmupCursorModels();
+listAllSessions().catch(() => {});
 
 server.listen(PORT, HOST, () => {
   console.log('');
